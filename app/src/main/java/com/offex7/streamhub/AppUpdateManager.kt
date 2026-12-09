@@ -21,7 +21,14 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
-data class AppUpdateInfo(val versionName: String, val changelog: String, val downloadUrl: String)
+data class AppUpdateInfo(
+    val versionName: String,
+    val changelog: String,
+    val downloadUrl: String,
+    val fileSizeBytes: Long? = null
+)
+
+data class UpdateDownloadProgress(val downloadedBytes: Long, val totalBytes: Long?)
 
 class UpdateDownloadControl {
     private enum class State { RUNNING, PAUSED, CANCELLED }
@@ -110,7 +117,12 @@ object AppUpdateManager {
         }
     }
 
-    suspend fun downloadApk(context: Context, info: AppUpdateInfo, control: UpdateDownloadControl, onProgress: (Float) -> Unit): Result<File> {
+    suspend fun downloadApk(
+        context: Context,
+        info: AppUpdateInfo,
+        control: UpdateDownloadControl,
+        onProgress: (UpdateDownloadProgress) -> Unit
+    ): Result<File> {
         return try {
             val apk = withContext(Dispatchers.IO) {
                 val dir = context.getExternalFilesDir(null) ?: error("External app files directory is unavailable")
@@ -151,7 +163,12 @@ object AppUpdateManager {
                                     require(rangeStart == offset) { "Resume offset mismatch" }
                                 }
                                 val body = response.body ?: error("Empty APK response")
-                                val total = if (append) response.header("Content-Range")?.substringAfterLast("/")?.toLongOrNull() ?: -1L else body.contentLength()
+                                val contentLength = response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+                                val rangeTotal = response.header("Content-Range")
+                                    ?.substringAfterLast("/")
+                                    ?.toLongOrNull()
+                                    ?.takeIf { it > 0L }
+                                val total = if (append) rangeTotal ?: contentLength?.plus(offset) else contentLength
                                 body.byteStream().use { input ->
                                     FileOutputStream(temp, append).buffered(64 * 1024).use { output ->
                                         val buffer = ByteArray(64 * 1024)
@@ -161,12 +178,12 @@ object AppUpdateManager {
                                             if (count < 0) break
                                             output.write(buffer, 0, count)
                                             received += count.toLong()
-                                            if (total > 0L) onProgress((received.toDouble() / total).toFloat().coerceIn(0f, 0.995f))
+                                            onProgress(UpdateDownloadProgress(received, total))
                                         }
                                     }
                                 }
                                 control.awaitRunning()
-                                if (total > 0L) require(temp.length() == total) { "Incomplete APK download: " + temp.length() + "/" + total }
+                                if (total != null) require(temp.length() == total) { "Incomplete APK download: " + temp.length() + "/" + total }
                                 validateApk(context, temp, info.versionName)
                                 ready = true
                             }
@@ -191,7 +208,7 @@ object AppUpdateManager {
                 if (target.exists()) check(target.delete()) { "Cannot replace previous APK" }
                 check(temp.renameTo(target)) { "Cannot finalize APK" }
                 validateApk(context, target, info.versionName)
-                onProgress(1f)
+                onProgress(UpdateDownloadProgress(target.length(), target.length().takeIf { it > 0L }))
                 target
             }
             Result.success(apk)

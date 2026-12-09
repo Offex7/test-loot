@@ -727,7 +727,7 @@ fun TvV8Screen(
 
         // Fresh TCP measurement for the active channel; list ping results remain cached independently.
         val ping = runCatching {
-            withTimeoutOrNull(3_000L) { pingRepository.ping(stalledChannel.url, forceRefresh = true) }
+            withTimeoutOrNull(2_500L) { pingRepository.ping(stalledChannel.url, forceRefresh = true) }
         }.getOrNull()?.latencyMillis
 
         if (
