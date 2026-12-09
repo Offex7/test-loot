@@ -302,10 +302,10 @@ class PlayerController(context: Context) {
                 player === currentPlayer &&
                 player.playbackState == Player.STATE_BUFFERING &&
                 android.os.SystemClock.elapsedRealtime() - bufferingStartedAt >=
-                    (if (hasPlayedOnce) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
+                    (if (_hasPlayedOnce.value) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
             ) {
                 resumeAfterInterruption = false
-                _error.value = if (hasPlayedOnce) {
+                _error.value = if (_hasPlayedOnce.value) {
                     "После запуска трансляция не восстановилась за 60 секунд."
                 } else {
                     "Буферизация не завершилась за 25 секунд. Переключите канал."
@@ -318,7 +318,7 @@ class PlayerController(context: Context) {
                 }
                 LogExporter.log("TV buffering timeout after 25s")
             }
-        }, if (hasPlayedOnce) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
+        }, if (_hasPlayedOnce.value) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
         updateBufferProgress(player, generation)
     }
 
@@ -343,10 +343,10 @@ class PlayerController(context: Context) {
                     .toInt()
                     .coerceIn(0, 99)
                 _bufferPercent.value = percent
-                val stallTimeoutMs = if (hasPlayedOnce) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_STALL_TIMEOUT_MS
+                val stallTimeoutMs = if (_hasPlayedOnce.value) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_STALL_TIMEOUT_MS
                 if (now - lastBufferProgressAt >= stallTimeoutMs) {
                     resumeAfterInterruption = false
-                    _error.value = if (hasPlayedOnce) {
+                    _error.value = if (_hasPlayedOnce.value) {
                         "После запуска буферизация не восстановилась за 60 секунд."
                     } else {
                         "Буферизация остановилась без прогресса. Переключаю канал."

@@ -578,14 +578,6 @@ private fun App(
 
     LaunchedEffect(Unit) { refreshPinReauth() }
 
-    DisposableEffect(activity) {
-        val holidayObserver = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) holidayRefreshToken++
-        }
-        activity.lifecycle.addObserver(holidayObserver)
-        onDispose { activity.lifecycle.removeObserver(holidayObserver) }
-    }
-
     DisposableEffect(activity, pinStore) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_START) {
@@ -702,6 +694,15 @@ private fun App(
     var disclaimerCheckComplete by remember { mutableStateOf(false) }
     var holidayQueue by remember { mutableStateOf(emptyList<HolidayOccurrence>()) }
     var holidayRefreshToken by remember { mutableIntStateOf(0) }
+
+    DisposableEffect(activity) {
+        val holidayObserver = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) holidayRefreshToken++
+        }
+        activity.lifecycle.addObserver(holidayObserver)
+        onDispose { activity.lifecycle.removeObserver(holidayObserver) }
+    }
+
     var exit by rememberSaveable { mutableStateOf(false) }
     var quickLockSetup by rememberSaveable { mutableStateOf(false) }
     var restore by remember { mutableStateOf<StreamItem?>(null) }
