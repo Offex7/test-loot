@@ -21,9 +21,11 @@ class TvChannelPingRepository {
     private val semaphore = Semaphore(4)
     private val cache = ConcurrentHashMap<String, TvChannelPingResult>()
 
-    suspend fun ping(url: String): TvChannelPingResult = semaphore.withPermit {
+    suspend fun ping(url: String, forceRefresh: Boolean = false): TvChannelPingResult = semaphore.withPermit {
         val now = System.currentTimeMillis()
-        cache[url]?.takeIf { it.expiresAtMillis > now }?.let { return@withPermit it }
+        if (!forceRefresh) {
+            cache[url]?.takeIf { it.expiresAtMillis > now }?.let { return@withPermit it }
+        }
         val latency = withContext(Dispatchers.IO) {
             runCatching {
                 val uri = URI(url)

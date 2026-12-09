@@ -14,6 +14,7 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
                 val store = SettingsStore(context.applicationContext)
+                HolidayManager.scheduleNextAlarm(context.applicationContext)
                 if (store.autoStartEnabled()) {
                     val launch = Intent(context, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

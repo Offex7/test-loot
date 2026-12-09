@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 
 @Composable
 fun UpdateBannerV38(
@@ -40,6 +41,8 @@ fun UpdateBannerV38(
     downloading: Boolean,
     paused: Boolean,
     progress: Float,
+    downloadedBytes: Long,
+    totalBytes: Long?,
     onUpdate: () -> Unit,
     onLater: () -> Unit,
     onPauseResume: () -> Unit,
@@ -66,9 +69,22 @@ fun UpdateBannerV38(
                     Text("Доступно обновление", color = Color.White, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold)
                     Text("v" + update.versionName, color = Color(0xFF81C784), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold)
                     Text(update.changelog, color = Color.LightGray, fontSize = 12.sp, lineHeight = 17.sp, overflow = TextOverflow.Clip)
+                    (totalBytes ?: update.fileSizeBytes)?.let { bytes ->
+                        Text("Размер файла: " + formatMegabytes(bytes) + " МБ", color = Color.LightGray, fontSize = 11.sp)
+                    }
                     if (downloading) {
-                        LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                        Text(if (paused) "Загрузка на паузе · ${(progress.coerceIn(0f, 1f) * 100f).toInt()}%" else "Скачивание: ${(progress.coerceIn(0f, 1f) * 100f).toInt()}%", color = Color.LightGray, fontSize = 11.sp, lineHeight = 16.sp)
+                        if (totalBytes != null && totalBytes > 0L) {
+                            LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        val amountText = if (totalBytes != null && totalBytes > 0L) {
+                            val percent = ((downloadedBytes.toDouble() / totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+                            "Загружено: ${formatMegabytes(downloadedBytes)} МБ из ${formatMegabytes(totalBytes)} МБ (${percent}%)"
+                        } else {
+                            "Загружено: ${formatMegabytes(downloadedBytes)} МБ"
+                        }
+                        Text((if (paused) "Загрузка на паузе · " else "") + amountText, color = Color.LightGray, fontSize = 11.sp, lineHeight = 16.sp)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(onClick = onPauseResume, modifier = Modifier.weight(1f).heightIn(min = 48.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF303F9F))) {
                                 Text(if (paused) "Загрузить" else "Пауза", color = Color.White, maxLines = 1, fontSize = 13.sp)
@@ -92,3 +108,7 @@ fun UpdateBannerV38(
         }
     }
 }
+
+
+private fun formatMegabytes(bytes: Long): String =
+    String.format(Locale.US, "%.1f", bytes.coerceAtLeast(0L) / 1_048_576.0)

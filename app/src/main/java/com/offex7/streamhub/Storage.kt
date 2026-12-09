@@ -41,6 +41,7 @@ class SettingsStore(private val context: Context) {
     private val tvFavoriteTimesByPlaylistKey = stringPreferencesKey("favorites_tv_added_at_by_playlist_v1")
     private val hiddenChannelsByPlaylistKey = stringPreferencesKey("hidden_channels_by_playlist_v1")
     private val notificationsEnabledKey = booleanPreferencesKey("notifications_enabled_v1")
+    private val holidayNotificationsEnabledKey = booleanPreferencesKey("holiday_notifications_enabled_v1")
     private val remoteConnectionMethodKey = stringPreferencesKey("remote_connection_method_v1")
     private val radioFavoriteTimesKey = stringPreferencesKey("favorites_radio_added_at_v1")
     private val pipKey = booleanPreferencesKey("pip_on_minimize")
@@ -87,6 +88,16 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[notificationsEnabledKey] = enabled }
+    }
+
+    fun holidayNotificationsEnabledFlow(): Flow<Boolean> =
+        context.dataStore.data.map { it[holidayNotificationsEnabledKey] ?: true }
+
+    suspend fun holidayNotificationsEnabled(): Boolean =
+        context.dataStore.data.first()[holidayNotificationsEnabledKey] ?: true
+
+    suspend fun setHolidayNotificationsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[holidayNotificationsEnabledKey] = enabled }
     }
 
     fun remoteConnectionMethodFlow(): Flow<String> =
@@ -863,6 +874,7 @@ class SettingsStore(private val context: Context) {
     )
     private val backupBooleanNames = setOf(
         notificationsEnabledKey.name,
+        holidayNotificationsEnabledKey.name,
         pipKey.name,
         hapticsKey.name,
         autoStartKey.name,

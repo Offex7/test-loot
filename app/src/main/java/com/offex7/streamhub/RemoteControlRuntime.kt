@@ -332,7 +332,7 @@ internal class RemoteControlRuntime(context: Context) : Closeable {
             try { bluetooth.sendText(text); return@guarded } catch (error: Exception) { lastError = error }
         }
         throw IllegalStateException(
-            lastError?.let { messageFor("отправка текста", it) } ?: "Нет транспорта для отправки текста.",
+            lastError?.let { messageFor("отправка текста", it) } ?: "Нет подключения к телевизору.",
             lastError
         )
     }

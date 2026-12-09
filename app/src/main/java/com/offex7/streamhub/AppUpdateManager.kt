@@ -70,6 +70,11 @@ object AppUpdateManager {
     private const val LATEST_URL = "https://api.github.com/repos/RadioTV-apk/R/releases/latest"
     private const val MAX_DOWNLOAD_ATTEMPTS = 3
     private const val DOWNLOAD_FAILED = "Не удалось скачать обновление. Проверьте стабильность соединения и попробуйте позже"
+    private val checkClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(40, TimeUnit.SECONDS)
+        .callTimeout(40, TimeUnit.SECONDS)
+        .build()
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -83,7 +88,7 @@ object AppUpdateManager {
                 .header("User-Agent", "Radio.TV/" + BuildConfig.VERSION_NAME)
                 .header("Cache-Control", if (isManualCheck) "no-cache, no-store" else "no-cache")
                 .build()
-            client.newCall(request).execute().use { response ->
+            checkClient.newCall(request).execute().use { response ->
                 require(response.isSuccessful) { "GitHub API HTTP " + response.code }
                 val json = JSONObject(response.body?.string().orEmpty())
                 val version = json.optString("tag_name").removePrefix("v").removePrefix("V").trim()

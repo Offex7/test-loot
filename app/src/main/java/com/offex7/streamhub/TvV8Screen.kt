@@ -244,6 +244,7 @@ fun TvV8Screen(
     val waiting by player.waitingForNetwork.collectAsStateWithLifecycle()
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
     val buffering by player.buffering.collectAsStateWithLifecycle()
+    val hasPlayedOnce by player.hasPlayedOnce.collectAsStateWithLifecycle()
     val playerInstance by player.playerInstance.collectAsStateWithLifecycle()
     val focusRequester = FocusRequester()
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -706,6 +707,45 @@ fun TvV8Screen(
             fullscreen = false
             player.stop()
             notify("Канал ${failed.name} недоступен. Рабочие каналы не найдены.", 3000L)
+        }
+    }
+
+    LaunchedEffect(buffering, hasPlayedOnce, selectedIndex, playbackRequestToken) {
+        if (!buffering || !hasPlayedOnce || selectedIndex !in channels.indices || isSwitching) {
+            return@LaunchedEffect
+        }
+        val stalledChannel = channels[selectedIndex]
+        delay(5_000L)
+        if (
+            !buffering ||
+            !hasPlayedOnce ||
+            isSwitching ||
+            selectedIndex !in channels.indices ||
+            channels[selectedIndex].key != stalledChannel.key ||
+            player.bufferingDurationMs() < 5_000L
+        ) return@LaunchedEffect
+
+        // Fresh TCP measurement for the active channel; list ping results remain cached independently.
+        val ping = runCatching {
+            withTimeoutOrNull(3_000L) { pingRepository.ping(stalledChannel.url, forceRefresh = true) }
+        }.getOrNull()?.latencyMillis
+
+        if (
+            ping != null && ping > 250L &&
+            buffering && hasPlayedOnce && !isSwitching &&
+            selectedIndex in channels.indices &&
+            channels[selectedIndex].key == stalledChannel.key
+        ) {
+            val next = adjacentIndex(selectedIndex, 1)
+            if (next >= 0 && next !in channels.indices.filter { channels[it].url in autoRecoveryTargets }) {
+                autoRecoveryTargets = autoRecoveryTargets + stalledChannel.url
+                health = health + (stalledChannel.url to AvailabilityStatus.OFFLINE)
+                LogExporter.log("TV post-start stall: TCP ping=${ping}ms; switching channel")
+                notify("Пинг канала ${ping} мс. Переключаю на ${channels[next].name}", 3000L)
+                startPlayback(next, automaticRecovery = true)
+            }
+        } else if (ping != null) {
+            LogExporter.log("TV post-start stall: TCP ping=${ping}ms; keeping current channel until 60s timeout")
         }
     }
 

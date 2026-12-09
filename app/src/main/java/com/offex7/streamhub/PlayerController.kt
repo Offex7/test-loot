@@ -15,6 +15,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +27,7 @@ class PlayerController(context: Context) {
         const val BUFFER_MAX_MS = 25_000
         const val BUFFER_TIMEOUT_MS = 25_000L
         const val BUFFER_STALL_TIMEOUT_MS = 25_000L
+        const val POST_PLAY_BUFFER_TIMEOUT_MS = 60_000L
         const val WEAK_NETWORK_NOTICE_MS = 2_000L
     }
 
@@ -92,6 +94,8 @@ class PlayerController(context: Context) {
     private var userPaused = false
     private var userStopped = false
     private var hasStartedPlayback = false
+    private val _hasPlayedOnce = MutableStateFlow(false)
+    val hasPlayedOnce: StateFlow<Boolean> = _hasPlayedOnce.asStateFlow()
     private var lastWeakSignalNoticeAt = 0L
     private var internalPlayWhenReadyChange = false
 
@@ -136,7 +140,14 @@ class PlayerController(context: Context) {
             .setBackBuffer(0, false)
             .build()
 
+        val trackSelector = DefaultTrackSelector(appContext).apply {
+            parameters = buildUponParameters()
+                .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                .build()
+        }
+
         return ExoPlayer.Builder(appContext)
+            .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -159,7 +170,10 @@ class PlayerController(context: Context) {
                         if (newPlayer !== currentPlayer) return
                         when (state) {
                             Player.STATE_BUFFERING -> beginBuffering(newPlayer)
-                            Player.STATE_READY -> completeBuffering(newPlayer)
+                            Player.STATE_READY -> {
+                                _hasPlayedOnce.value = true
+                                completeBuffering(newPlayer)
+                            }
                             Player.STATE_ENDED -> {
                                 stopBuffering()
                                 _isPlaying.value = false
@@ -287,10 +301,15 @@ class PlayerController(context: Context) {
                 generation == bufferingGeneration &&
                 player === currentPlayer &&
                 player.playbackState == Player.STATE_BUFFERING &&
-                android.os.SystemClock.elapsedRealtime() - bufferingStartedAt >= BUFFER_TIMEOUT_MS
+                android.os.SystemClock.elapsedRealtime() - bufferingStartedAt >=
+                    (if (hasPlayedOnce) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
             ) {
                 resumeAfterInterruption = false
-                _error.value = "Буферизация не завершилась за 25 секунд. Переключите канал."
+                _error.value = if (hasPlayedOnce) {
+                    "После запуска трансляция не восстановилась за 60 секунд."
+                } else {
+                    "Буферизация не завершилась за 25 секунд. Переключите канал."
+                }
                 stopBuffering()
                 runCatching {
                     setPlayWhenReadySystem(player, false)
@@ -299,7 +318,7 @@ class PlayerController(context: Context) {
                 }
                 LogExporter.log("TV buffering timeout after 25s")
             }
-        }, BUFFER_TIMEOUT_MS)
+        }, if (hasPlayedOnce) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
         updateBufferProgress(player, generation)
     }
 
@@ -324,16 +343,21 @@ class PlayerController(context: Context) {
                     .toInt()
                     .coerceIn(0, 99)
                 _bufferPercent.value = percent
-                if (now - lastBufferProgressAt >= BUFFER_STALL_TIMEOUT_MS) {
+                val stallTimeoutMs = if (hasPlayedOnce) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_STALL_TIMEOUT_MS
+                if (now - lastBufferProgressAt >= stallTimeoutMs) {
                     resumeAfterInterruption = false
-                    _error.value = "Буферизация остановилась без прогресса. Переключаю канал."
+                    _error.value = if (hasPlayedOnce) {
+                        "После запуска буферизация не восстановилась за 60 секунд."
+                    } else {
+                        "Буферизация остановилась без прогресса. Переключаю канал."
+                    }
                     stopBuffering()
                     runCatching {
                         setPlayWhenReadySystem(player, false)
                         player.stop()
                         player.clearMediaItems()
                     }
-                    LogExporter.log("TV buffering stalled for " + BUFFER_STALL_TIMEOUT_MS + "ms at " + percent + "%")
+                    LogExporter.log("TV buffering stalled for " + stallTimeoutMs + "ms at " + percent + "%")
                     return
                 }
                 handler.postDelayed(this, 200L)
@@ -400,8 +424,13 @@ class PlayerController(context: Context) {
         }
     }
 
+    fun bufferingDurationMs(): Long =
+        if (!_buffering.value || bufferingStartedAt == 0L) 0L
+        else (android.os.SystemClock.elapsedRealtime() - bufferingStartedAt).coerceAtLeast(0L)
+
     fun play(url: String) {
         if (released || url.isBlank()) return
+        _hasPlayedOnce.value = false
         playbackGeneration++
         internalRetryEnabled = true
         reconnectAttempts = 0
@@ -434,6 +463,7 @@ class PlayerController(context: Context) {
         }
 
         val generation = ++playbackGeneration
+        _hasPlayedOnce.value = false
         internalRetryEnabled = false
         suppressBufferRecovery = suppressRecovery
         userPaused = false
@@ -529,6 +559,7 @@ class PlayerController(context: Context) {
     fun stop() {
         if (released) return
         playbackGeneration++
+        _hasPlayedOnce.value = false
         lastUrl = null
         _activeChannelId.value = null
         suppressBufferRecovery = false

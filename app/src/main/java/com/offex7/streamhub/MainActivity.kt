@@ -377,6 +377,8 @@ class MainActivity : FragmentActivity() {
     internal var requestedSection by mutableStateOf<Section?>(null)
     internal var requestedRemotePad by mutableStateOf(false)
     internal var requestedNfcPayload by mutableStateOf<String?>(null)
+    internal var requestedHolidayDate by mutableStateOf<String?>(null)
+    internal var requestedHolidayName by mutableStateOf<String?>(null)
 
     companion object {
         const val EXTRA_WIDGET_SECTION = "widget_section"
@@ -436,6 +438,8 @@ class MainActivity : FragmentActivity() {
         }
         requestedRemotePad = isRemoteOpenIntent(intent)
         requestedNfcPayload = readNfcPayload(intent)
+        requestedHolidayDate = intent.getStringExtra(HolidayManager.EXTRA_HOLIDAY_DATE)
+        requestedHolidayName = intent.getStringExtra(HolidayManager.EXTRA_HOLIDAY_NAME)
         tv = PlayerController(applicationContext)
         radio = RadioMediaController(applicationContext)
         setContent { AppTheme(store) { App(store, tv, radio, this) } }
@@ -469,6 +473,8 @@ class MainActivity : FragmentActivity() {
         }
         requestedRemotePad = isRemoteOpenIntent(intent)
         requestedNfcPayload = readNfcPayload(intent)
+        requestedHolidayDate = intent.getStringExtra(HolidayManager.EXTRA_HOLIDAY_DATE)
+        requestedHolidayName = intent.getStringExtra(HolidayManager.EXTRA_HOLIDAY_NAME)
     }
 
     private fun isRemoteOpenIntent(intent: Intent): Boolean =
@@ -553,6 +559,7 @@ private fun App(
     val hapticsEnabled by store.hapticsFlow().collectAsState(true)
     val soundEnabled by store.soundFeedbackFlow().collectAsState(true)
     val notificationsEnabled by store.notificationsEnabledFlow().collectAsState(true)
+    val holidayNotificationsEnabled by store.holidayNotificationsEnabledFlow().collectAsState(true)
     val remoteConnectionMethod by store.remoteConnectionMethodFlow().collectAsState("auto")
     val autoStartEnabled by store.autoStartFlow().collectAsState(true)
     val pinStore = remember(appContext) { PinSecurityStore(appContext) }
@@ -570,6 +577,14 @@ private fun App(
     }
 
     LaunchedEffect(Unit) { refreshPinReauth() }
+
+    DisposableEffect(activity) {
+        val holidayObserver = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_START) holidayRefreshToken++
+        }
+        activity.lifecycle.addObserver(holidayObserver)
+        onDispose { activity.lifecycle.removeObserver(holidayObserver) }
+    }
 
     DisposableEffect(activity, pinStore) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -684,6 +699,9 @@ private fun App(
     var pendingRemoteSpeechStart by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var disclaimer by rememberSaveable { mutableStateOf(false) }
+    var disclaimerCheckComplete by remember { mutableStateOf(false) }
+    var holidayQueue by remember { mutableStateOf(emptyList<HolidayOccurrence>()) }
+    var holidayRefreshToken by remember { mutableIntStateOf(0) }
     var exit by rememberSaveable { mutableStateOf(false) }
     var quickLockSetup by rememberSaveable { mutableStateOf(false) }
     var restore by remember { mutableStateOf<StreamItem?>(null) }
@@ -695,12 +713,40 @@ private fun App(
     var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
     var updateDownloading by remember { mutableStateOf(false) }
     var updateProgress by remember { mutableFloatStateOf(0f) }
+    var updateDownloadedBytes by remember { mutableLongStateOf(0L) }
+    var updateTotalBytes by remember { mutableStateOf<Long?>(null) }
     var updateDownloadControl by remember { mutableStateOf<UpdateDownloadControl?>(null) }
     var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
     var updateDownloadPaused by remember { mutableStateOf(false) }
 
     LaunchedEffect(notificationsEnabled) {
         if (!notificationsEnabled) notification = null
+    }
+
+    LaunchedEffect(holidayNotificationsEnabled) {
+        if (holidayNotificationsEnabled) runCatching { HolidayManager.scheduleNextAlarm(appContext) }
+        else {
+            HolidayManager.cancelAlarm(appContext)
+            holidayQueue = emptyList()
+        }
+    }
+
+    LaunchedEffect(
+        holidayNotificationsEnabled, disclaimerCheckComplete, disclaimer, settings, pinUnlocked, holidayRefreshToken,
+        activity.requestedHolidayDate, activity.requestedHolidayName
+    ) {
+        if (!holidayNotificationsEnabled || !disclaimerCheckComplete || disclaimer || settings || !pinUnlocked) return@LaunchedEffect
+        val requestedDate = activity.requestedHolidayDate
+        if (!requestedDate.isNullOrBlank()) {
+            val day = runCatching { java.time.LocalDate.parse(requestedDate) }.getOrNull()
+            val events = day?.let { HolidayManager.holidaysOn(appContext, it) }.orEmpty()
+            val selected = events.firstOrNull { it.holiday.name == activity.requestedHolidayName }
+            holidayQueue = if (selected != null) listOf(selected) + events.filterNot { it == selected } else events
+            activity.requestedHolidayDate = null
+            activity.requestedHolidayName = null
+        } else if (holidayQueue.isEmpty()) {
+            holidayQueue = HolidayManager.pendingToday(appContext)
+        }
     }
 
     DisposableEffect(activity, settings, disclaimer) {
@@ -1350,6 +1396,7 @@ private fun App(
             disclaimer = true
             store.setDisclaimerShown(true)
         }
+        disclaimerCheckComplete = true
     }
 
     LaunchedEffect(Unit) {
@@ -1453,25 +1500,34 @@ private fun App(
         }
     }
     suspend fun checkForUpdates(isManualCheck: Boolean) {
+        if (isManualCheck) {
+            Toast.makeText(appContext, "Запрос получен. Идёт поиск свежей версии Radio.TV...", Toast.LENGTH_LONG).show()
+        }
         if (!networkNow(appContext)) {
             if (isManualCheck) notify("Нет подключения к интернету")
             return
         }
-        AppUpdateManager.checkLatest(isManualCheck = isManualCheck)
-            .onSuccess { info ->
-                if (info == null) {
-                    if (isManualCheck) notify("У вас последняя версия")
-                } else {
-                    // Manual checks always bypass the saved "Later" window.
-                    val dismissed = !isManualCheck && runCatching {
-                        store.isUpdateDismissed(info.versionName)
-                    }.getOrDefault(false)
-                    if (!dismissed) updateInfo = info
-                }
+        val result = if (isManualCheck) {
+            kotlinx.coroutines.withTimeoutOrNull(40_000L) { AppUpdateManager.checkLatest(isManualCheck = true) }
+        } else {
+            AppUpdateManager.checkLatest(isManualCheck = false)
+        }
+        if (isManualCheck && result == null) {
+            notify("Сервер обновлений не отвечает. Проверьте соединение или попробуйте позже.", 6000L)
+            return
+        }
+        result?.onSuccess { info ->
+            if (info == null) {
+                if (isManualCheck) notify("У вас последняя версия")
+            } else {
+                val dismissed = !isManualCheck && runCatching {
+                    store.isUpdateDismissed(info.versionName)
+                }.getOrDefault(false)
+                if (!dismissed) updateInfo = info
             }
-            .onFailure {
-                if (isManualCheck) notify("Не удалось проверить обновление")
-            }
+        }?.onFailure {
+            if (isManualCheck) notify("Сервер обновлений не отвечает. Проверьте соединение или попробуйте позже.", 6000L)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -1522,6 +1578,8 @@ private fun App(
                     pip = pip,
                     notificationsEnabled = notificationsEnabled,
                     onNotificationsChange = { enabled -> scope.launch { store.setNotificationsEnabled(enabled) } },
+                    holidayNotificationsEnabled = holidayNotificationsEnabled,
+                    onHolidayNotificationsChange = { enabled -> scope.launch { store.setHolidayNotificationsEnabled(enabled) } },
                     sleepRemaining = sleepRemaining,
                     sleepUntil = sleepUntil,
                     sleepMinutes = sleepMinutes,
@@ -1879,6 +1937,8 @@ private fun App(
                 downloading = updateDownloading,
                 paused = updateDownloadPaused,
                 progress = updateProgress,
+                downloadedBytes = updateDownloadedBytes,
+                totalBytes = updateTotalBytes,
                 onUpdate = {
                     val info = updateInfo ?: return@UpdateBannerV38
                     if (updateDownloading) return@UpdateBannerV38
@@ -1887,12 +1947,22 @@ private fun App(
                     updateDownloadPaused = false
                     updateDownloading = true
                     updateProgress = 0f
+                    updateDownloadedBytes = 0L
+                    updateTotalBytes = null
                     updateDownloadJob = scope.launch {
                         val result = AppUpdateManager.downloadApk(
                             appContext,
                             info,
                             control,
-                            onProgress = { value -> activity.runOnUiThread { updateProgress = value } }
+                            onProgress = { value ->
+                                activity.runOnUiThread {
+                                    updateDownloadedBytes = value.downloadedBytes
+                                    updateTotalBytes = value.totalBytes
+                                    updateProgress = value.totalBytes?.takeIf { it > 0L }?.let {
+                                        (value.downloadedBytes.toDouble() / it.toDouble()).toFloat().coerceIn(0f, 1f)
+                                    } ?: 0f
+                                }
+                            }
                         )
                         updateDownloading = false
                         updateDownloadControl = null
@@ -1942,6 +2012,13 @@ private fun App(
                     }
                 }
             )
+
+            holidayQueue.firstOrNull()?.let { currentHoliday ->
+                HolidayDialog(occurrence = currentHoliday) {
+                    HolidayManager.markDialogShown(appContext, currentHoliday)
+                    holidayQueue = holidayQueue.drop(1)
+                }
+            }
 
             AnimatedVisibility(
                 visible = notification != null,
@@ -3527,6 +3604,8 @@ private fun Settings(
     notify: (String, Long) -> Unit,
     notificationsEnabled: Boolean,
     onNotificationsChange: (Boolean) -> Unit,
+    holidayNotificationsEnabled: Boolean,
+    onHolidayNotificationsChange: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
     updateAvailable: Boolean,
     onResetAll: () -> Unit
@@ -3829,6 +3908,33 @@ private fun Settings(
                     Switch(
                         checked = notificationsEnabled,
                         onCheckedChange = { enabled -> toggleFeedback(); onNotificationsChange(enabled) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Red,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = Gray
+                        )
+                    )
+                }
+            }
+        }
+        item {
+            val nearestHoliday = HolidayManager.nextUpcoming(settingsContext, java.time.LocalDate.now())
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Оповещать о памятных датах в России", fontSize = 16.sp)
+                        Text(
+                            nearestHoliday?.let {
+                                "Ближайшая дата: " + HolidayManager.formatDateShort(it.date) + " — " + it.name
+                            } ?: "Ближайшая дата: не указана",
+                            color = Gray,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Switch(
+                        checked = holidayNotificationsEnabled,
+                        onCheckedChange = { enabled -> toggleFeedback(); onHolidayNotificationsChange(enabled) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = Red,
