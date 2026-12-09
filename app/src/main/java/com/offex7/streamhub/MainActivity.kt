@@ -694,6 +694,15 @@ private fun App(
     var disclaimerCheckComplete by remember { mutableStateOf(false) }
     var holidayQueue by remember { mutableStateOf(emptyList<HolidayOccurrence>()) }
     var holidayRefreshToken by remember { mutableIntStateOf(0) }
+    val holidayNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        LogExporter.log("Holiday notifications permission result: " + granted)
+        if (granted) {
+            scope.launch { runCatching { HolidayManager.scheduleNextAlarm(appContext) } }
+        }
+    }
+
 
     DisposableEffect(activity) {
         val holidayObserver = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -815,15 +824,6 @@ private fun App(
         }
         activity.lifecycle.addObserver(observer)
         onDispose { activity.lifecycle.removeObserver(observer) }
-    }
-
-    val holidayNotificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        LogExporter.log("Holiday notifications permission result: " + granted)
-        if (granted) {
-            scope.launch { runCatching { HolidayManager.scheduleNextAlarm(appContext) } }
-        }
     }
 
     val localNetworkPermissionLauncher = rememberLauncherForActivityResult(
