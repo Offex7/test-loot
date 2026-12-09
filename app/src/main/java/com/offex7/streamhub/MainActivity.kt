@@ -731,6 +731,25 @@ private fun App(
         }
     }
 
+    // Android 13+ requires a runtime notification grant. Defer the prompt until the first-run
+    // disclaimer has been dismissed so the two system/app dialogs never overlap.
+    LaunchedEffect(holidayNotificationsEnabled, disclaimerCheckComplete, disclaimer) {
+        if (
+            holidayNotificationsEnabled &&
+            disclaimerCheckComplete &&
+            !disclaimer &&
+            Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            val prefs = appContext.getSharedPreferences("holiday_schedule_v1", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("post_notifications_permission_requested", false)) {
+                prefs.edit().putBoolean("post_notifications_permission_requested", true).apply()
+                holidayNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     LaunchedEffect(
         holidayNotificationsEnabled, disclaimerCheckComplete, disclaimer, settings, pinUnlocked, holidayRefreshToken,
         activity.requestedHolidayDate, activity.requestedHolidayName
@@ -795,6 +814,15 @@ private fun App(
         }
         activity.lifecycle.addObserver(observer)
         onDispose { activity.lifecycle.removeObserver(observer) }
+    }
+
+    val holidayNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        LogExporter.log("Holiday notifications permission result: " + granted)
+        if (granted) {
+            scope.launch { runCatching { HolidayManager.scheduleNextAlarm(appContext) } }
+        }
     }
 
     val localNetworkPermissionLauncher = rememberLauncherForActivityResult(
