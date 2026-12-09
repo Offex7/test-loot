@@ -90,6 +90,7 @@ jobs:
           station_names = [line.split('StreamItem("', 1)[1].split('"', 1)[0] for line in models.splitlines() if 'StreamItem("' in line]
           media = (root / "src/main/java/com/offex7/streamhub/RadioPlaybackService.kt").read_text(encoding="utf-8")
           player = (root / "src/main/java/com/offex7/streamhub/PlayerController.kt").read_text(encoding="utf-8")
+          updater = (root / "src/main/java/com/offex7/streamhub/AppUpdateManager.kt").read_text(encoding="utf-8")
           tv = (root / "src/main/java/com/offex7/streamhub/TvV8Screen.kt").read_text(encoding="utf-8")
           tv_playlist = (root / "src/main/java/com/offex7/streamhub/TvPlaylistRepositoryV8.kt").read_text(encoding="utf-8")
           epg_source = (root / "src/main/java/com/offex7/streamhub/TvEpgRepository.kt").read_text(encoding="utf-8")
