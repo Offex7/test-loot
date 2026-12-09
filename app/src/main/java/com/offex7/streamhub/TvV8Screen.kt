@@ -749,10 +749,11 @@ fun TvV8Screen(
         }
     }
 
-    LaunchedEffect(signalLossStartedAt, isPlaying, waiting, network, error, buffering, isSwitching, selectedIndex) {
+    LaunchedEffect(signalLossStartedAt, isPlaying, waiting, network, error, buffering, isSwitching, selectedIndex, hasPlayedOnce) {
         val lostAt = signalLossStartedAt
         if (lostAt <= 0L || isPlaying || isSwitching || !hadPlaybackInCurrentSession) return@LaunchedEffect
-        val remaining = (25_000L - (android.os.SystemClock.elapsedRealtime() - lostAt)).coerceAtLeast(0L)
+        val recoveryTimeoutMs = if (hasPlayedOnce) 60_000L else 25_000L
+        val remaining = (recoveryTimeoutMs - (android.os.SystemClock.elapsedRealtime() - lostAt)).coerceAtLeast(0L)
         if (remaining > 0L) delay(remaining)
         if (signalLossStartedAt == lostAt && !isPlaying && !isSwitching &&
             (waiting || !network || error != null || buffering) && selectedIndex in channels.indices
