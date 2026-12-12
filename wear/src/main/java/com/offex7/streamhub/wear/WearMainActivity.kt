@@ -98,10 +98,7 @@ private fun WearRadioRemoteScreen() {
 
     MaterialTheme {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().background(Color.Black).padding(
-                horizontal = if (maxWidth < 190.dp) 6.dp else 10.dp,
-                vertical = if (maxHeight < 190.dp) 4.dp else 8.dp
-            ),
+            modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 6.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
             val compactLayout = maxWidth < 190.dp || maxHeight < 190.dp

@@ -244,7 +244,7 @@ fun TvV8Screen(
     val waiting by player.waitingForNetwork.collectAsStateWithLifecycle()
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
     val buffering by player.buffering.collectAsStateWithLifecycle()
-    val loading by player.isLoading.collectAsStateWithLifecycle()
+    val playerLoading by player.isLoading.collectAsStateWithLifecycle()
     val hasPlayedOnce by player.hasPlayedOnce.collectAsStateWithLifecycle()
     val playerInstance by player.playerInstance.collectAsStateWithLifecycle()
     val focusRequester = FocusRequester()
@@ -809,7 +809,7 @@ fun TvV8Screen(
             favoriteChannels = favoriteChannels,
             error = if (notice == null && !isSwitching) error else null,
             waiting = isSwitching || waiting || !network,
-            loading = loading,
+            loading = playerLoading,
             isPlaying = if (isSwitching) true else isPlaying,
             noticeMessage = notice,
             sleepRemaining = sleepRemaining,
