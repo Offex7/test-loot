@@ -29,7 +29,10 @@ class HolidayNotificationReceiver : BroadcastReceiver() {
                 if (now.hour !in 9..17) return@launch
                 ensureChannel(appContext)
                 val occurrences = HolidayManager.holidaysOn(appContext, now.toLocalDate())
-                    .filterNot { HolidayManager.wasPushSent(appContext, it) }
+                    .filterNot {
+                        HolidayManager.wasPushSent(appContext, it) ||
+                            HolidayManager.wasDialogShown(appContext, it)
+                    }
                 val permissionGranted = Build.VERSION.SDK_INT < 33 ||
                     ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
                 occurrences.forEach { occurrence ->
@@ -44,14 +47,14 @@ class HolidayNotificationReceiver : BroadcastReceiver() {
                             appContext, requestCode, openIntent,
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                         )
-                        val description = occurrence.holiday.description.replace(Regex("\\s+"), " ")
-                            .let { if (it.length > 180) it.take(177) + "…" else it }
-                        val body = occurrence.holiday.name + " — " + description
+                        val title = "Сегодня важная дата!"
+                        val name = occurrence.holiday.name
+                        val description = occurrence.holiday.description.replace(Regex("\\s+"), " ").trim()
+                        val notificationText = title + "\n\n" + name + "\n" + description
                         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
-                            .setSmallIcon(R.drawable.ic_app_icon)
-                            .setContentTitle("Сегодня важная дата!")
-                            .setContentText(body)
-                            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                            .setSmallIcon(R.drawable.ic_holiday_notification)
+                            .setContentText(notificationText)
+                            .setStyle(NotificationCompat.BigTextStyle().bigText(notificationText))
                             .setContentIntent(contentIntent)
                             .setAutoCancel(true)
                             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

@@ -6,6 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -95,17 +97,26 @@ private fun WearRadioRemoteScreen() {
     }
 
     MaterialTheme {
-        Box(
-            modifier = Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 10.dp, vertical = 8.dp),
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().background(Color.Black).padding(
+                horizontal = if (maxWidth < 190.dp) 6.dp else 10.dp,
+                vertical = if (maxHeight < 190.dp) 4.dp else 8.dp
+            ),
             contentAlignment = Alignment.Center
         ) {
+            val compactLayout = maxWidth < 190.dp || maxHeight < 190.dp
+            val sideButtonSize = if (compactLayout) 34.dp else 42.dp
+            val mainButtonSize = if (compactLayout) 40.dp else 48.dp
+            val controlGap = if (compactLayout) 2.dp else 4.dp
+
             if (showFavorites) {
                 ScalingLazyColumn(
                     modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = if (compactLayout) 4.dp else 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     item {
-                        Text("ИЗБРАННОЕ", color = Color(0xFFE53935), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("ИЗБРАННОЕ", color = Color(0xFFE53935), fontWeight = FontWeight.Bold, fontSize = if (compactLayout) 12.sp else 14.sp)
                     }
                     if (state.favorites.isEmpty()) {
                         item {
@@ -122,7 +133,7 @@ private fun WearRadioRemoteScreen() {
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = { sendCommand("play:" + favorite.index) },
                                 label = {
-                                    Text(favorite.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(favorite.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = if (compactLayout) 11.sp else 13.sp)
                                 }
                             )
                         }
@@ -141,35 +152,35 @@ private fun WearRadioRemoteScreen() {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Text("СЕЙЧАС ИГРАЕТ", color = Color(0xFFE53935), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Spacer(Modifier.height(6.dp))
+                    Text("СЕЙЧАС ИГРАЕТ", color = Color(0xFFE53935), fontWeight = FontWeight.Bold, fontSize = if (compactLayout) 11.sp else 13.sp)
+                    Spacer(Modifier.height(if (compactLayout) 3.dp else 6.dp))
                     Text(
                         state.stationName.ifBlank {
                             if (nodeIds.isEmpty()) "Подключите телефон" else "Ожидание плеера…"
                         },
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
+                        fontSize = if (compactLayout) 13.sp else 15.sp,
                         maxLines = 2,
                         textAlign = TextAlign.Center,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(if (compactLayout) 8.dp else 12.dp))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(controlGap),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(modifier = Modifier.size(42.dp), onClick = { sendCommand("previous") }) { Text("◀") }
-                        Button(modifier = Modifier.size(48.dp), onClick = { sendCommand("toggle") }) {
-                            Text(if (state.playing) "Ⅱ" else "▶")
+                        Button(modifier = Modifier.size(sideButtonSize), onClick = { sendCommand("previous") }) { Text("◀", fontSize = if (compactLayout) 12.sp else 14.sp) }
+                        Button(modifier = Modifier.size(mainButtonSize), onClick = { sendCommand("toggle") }) {
+                            Text(if (state.playing) "Ⅱ" else "▶", fontSize = if (compactLayout) 15.sp else 18.sp)
                         }
-                        Button(modifier = Modifier.size(42.dp), onClick = { sendCommand("next") }) { Text("▶") }
+                        Button(modifier = Modifier.size(sideButtonSize), onClick = { sendCommand("next") }) { Text("▶", fontSize = if (compactLayout) 12.sp else 14.sp) }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(if (compactLayout) 4.dp else 8.dp))
                     Text(
                         if (nodeIds.isEmpty()) "НЕТ СВЯЗИ С ТЕЛЕФОНОМ" else "ТЕЛЕФОН ПОДКЛЮЧЁН",
                         color = if (nodeIds.isEmpty()) Color.Gray else Color(0xFF66BB6A),
-                        fontSize = 9.sp
+                        fontSize = if (compactLayout) 8.sp else 9.sp
                     )
                     Spacer(Modifier.height(4.dp))
                     Chip(

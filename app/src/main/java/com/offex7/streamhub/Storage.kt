@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.time.LocalDate
 
 private val Context.dataStore by preferencesDataStore("streamhub_settings")
 
@@ -42,6 +43,7 @@ class SettingsStore(private val context: Context) {
     private val hiddenChannelsByPlaylistKey = stringPreferencesKey("hidden_channels_by_playlist_v1")
     private val notificationsEnabledKey = booleanPreferencesKey("notifications_enabled_v1")
     private val holidayNotificationsEnabledKey = booleanPreferencesKey("holiday_notifications_enabled_v1")
+    private val holidayDialogShownKey = stringSetPreferencesKey("holiday_dialog_shown_v1")
     private val remoteConnectionMethodKey = stringPreferencesKey("remote_connection_method_v1")
     private val radioFavoriteTimesKey = stringPreferencesKey("favorites_radio_added_at_v1")
     private val pipKey = booleanPreferencesKey("pip_on_minimize")
@@ -98,6 +100,23 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setHolidayNotificationsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[holidayNotificationsEnabledKey] = enabled }
+    }
+
+    suspend fun hasHolidayDialogBeenShown(day: LocalDate, holidayName: String): Boolean {
+        val marker = day.toString() + "|" + holidayName.trim()
+        return context.dataStore.data.first()[holidayDialogShownKey]?.contains(marker) == true
+    }
+
+    suspend fun markHolidayDialogShown(day: LocalDate, holidayName: String) {
+        val marker = day.toString() + "|" + holidayName.trim()
+        val cutoff = LocalDate.now().minusDays(90)
+        context.dataStore.edit { preferences ->
+            val recent = preferences[holidayDialogShownKey].orEmpty().filter { saved ->
+                runCatching { !LocalDate.parse(saved.substringBefore("|")).isBefore(cutoff) }
+                    .getOrDefault(false)
+            }
+            preferences[holidayDialogShownKey] = (recent + marker).toSet()
+        }
     }
 
     fun remoteConnectionMethodFlow(): Flow<String> =

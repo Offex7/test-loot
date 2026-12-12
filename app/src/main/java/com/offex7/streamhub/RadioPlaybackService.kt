@@ -163,19 +163,41 @@ class RadioPlaybackService : MediaSessionService() {
     private var focusHeld = false
     private var ducked = false
     private var focusRestoreVolume = 1f
+    private var focusPausedPlayback = false
+    private var internalFocusPause = false
     private var duckAnimator: ValueAnimator? = null
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
         mainHandler.post {
             val player = radioPlayer ?: return@post
             when (change) {
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-                AudioManager.AUDIOFOCUS_LOSS -> {
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                     if (!ducked) focusRestoreVolume = player.volume.coerceIn(0f, 1f)
                     ducked = true
                     animateFocusVolume(player, focusRestoreVolume * 0.22f, 260L)
-                    LogExporter.log("Audio focus interrupted; applying volume duck without pausing playback")
+                    LogExporter.log("Audio focus duck requested; radio continues at reduced volume")
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    focusHeld = false
+                    focusPausedPlayback = player.isPlaying || player.playWhenReady
+                    if (focusPausedPlayback) {
+                        internalFocusPause = true
+                        player.pause()
+                    }
+                    LogExporter.log("Transient audio focus loss; radio paused until focus returns")
+                }
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    focusHeld = false
+                    focusPausedPlayback = false
+                    if (ducked) {
+                        ducked = false
+                        animateFocusVolume(player, focusRestoreVolume, 180L)
+                    }
+                    if (player.isPlaying || player.playWhenReady) {
+                        internalFocusPause = true
+                        player.pause()
+                    }
+                    LogExporter.log("Permanent audio focus loss; radio paused without automatic restart")
                 }
                 AudioManager.AUDIOFOCUS_GAIN -> {
                     focusHeld = true
@@ -183,6 +205,11 @@ class RadioPlaybackService : MediaSessionService() {
                         ducked = false
                         animateFocusVolume(player, focusRestoreVolume, 420L)
                         LogExporter.log("Audio focus regained; restoring radio volume")
+                    }
+                    if (focusPausedPlayback && !userPaused && !userStopped) {
+                        focusPausedPlayback = false
+                        player.play()
+                        LogExporter.log("Transient audio focus regained; radio playback resumed")
                     }
                 }
             }
@@ -218,6 +245,7 @@ class RadioPlaybackService : MediaSessionService() {
         val request = audioFocusRequest
         if (manager != null && request != null && focusHeld) runCatching { manager.abandonAudioFocusRequest(request) }
         focusHeld = false
+        focusPausedPlayback = false
         if (ducked) {
             ducked = false
             (session?.player as? ExoPlayer)?.let { animateFocusVolume(it, focusRestoreVolume, 180L) }
@@ -270,9 +298,9 @@ class RadioPlaybackService : MediaSessionService() {
             .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
-        audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(platformAudioAttributes)
-            .setWillPauseWhenDucked(true)
+            .setWillPauseWhenDucked(false)
             .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
             .build()
         val loadControl = DefaultLoadControl.Builder()
@@ -338,13 +366,23 @@ class RadioPlaybackService : MediaSessionService() {
             }
 
             override fun onPlayWhenReadyChanged(isReady: Boolean, reason: Int) {
+                val wasInternalFocusPause = !isReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && internalFocusPause
+                if (wasInternalFocusPause) internalFocusPause = false
                 if (isReady) requestAppAudioFocus()
-                else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) abandonAppAudioFocus()
+                else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && !wasInternalFocusPause) {
+                    abandonAppAudioFocus()
+                }
                 when (reason) {
                     Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST -> {
-                        userPaused = !isReady
-                        if (isReady) userStopped = false
-                        resumeAfterInterruption = false
+                        if (!wasInternalFocusPause) {
+                            userPaused = !isReady
+                            if (isReady) {
+                                userStopped = false
+                                focusPausedPlayback = false
+                            }
+                            resumeAfterInterruption = false
+                        }
                     }
                     Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS,
                     Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG -> {

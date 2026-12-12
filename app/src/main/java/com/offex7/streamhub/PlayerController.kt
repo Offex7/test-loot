@@ -58,6 +58,9 @@ class PlayerController(context: Context) {
     private val _buffering = MutableStateFlow(false)
     val buffering: StateFlow<Boolean> = _buffering.asStateFlow()
 
+    private val _isLoading = MutableStateFlow(false)
+    val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
+
     private val _bufferPercent = MutableStateFlow(0)
     val bufferPercent: StateFlow<Int> = _bufferPercent.asStateFlow()
 
@@ -105,6 +108,7 @@ class PlayerController(context: Context) {
                 val active = currentPlayer.isPlaying || currentPlayer.playWhenReady
                 if (active) {
                     resumeAfterInterruption = true
+                    _isLoading.value = true
                 }
                 _waitingForNetwork.value = true
                 LogExporter.log("TV network lost; resumeAfterInterruption=" + resumeAfterInterruption)
@@ -169,16 +173,25 @@ class PlayerController(context: Context) {
                     override fun onPlaybackStateChanged(state: Int) {
                         if (newPlayer !== currentPlayer) return
                         when (state) {
-                            Player.STATE_BUFFERING -> beginBuffering(newPlayer)
+                            Player.STATE_BUFFERING -> {
+                                _isLoading.value = true
+                                beginBuffering(newPlayer)
+                            }
                             Player.STATE_READY -> {
+                                _isLoading.value = false
+                                _waitingForNetwork.value = false
                                 _hasPlayedOnce.value = true
                                 completeBuffering(newPlayer)
                             }
                             Player.STATE_ENDED -> {
+                                _isLoading.value = false
                                 stopBuffering()
                                 _isPlaying.value = false
                             }
-                            Player.STATE_IDLE -> stopBuffering()
+                            Player.STATE_IDLE -> {
+                                _isLoading.value = false
+                                stopBuffering()
+                            }
                         }
                     }
 
@@ -221,6 +234,7 @@ class PlayerController(context: Context) {
 
                     override fun onPlayerError(error: PlaybackException) {
                         if (newPlayer !== currentPlayer) return
+                        _isLoading.value = false
                         stopBuffering()
                         if (
                             internalRetryEnabled &&
@@ -272,6 +286,7 @@ class PlayerController(context: Context) {
             resumeAfterInterruption = true
             LogExporter.log("TV buffering started; playback kept ready for automatic recovery")
         }
+        _isLoading.value = true
         _buffering.value = true
         _bufferPercent.value = 0
         _adaptiveBufferLevel.value = 3
@@ -430,6 +445,7 @@ class PlayerController(context: Context) {
 
     fun play(url: String) {
         if (released || url.isBlank()) return
+        _isLoading.value = true
         _hasPlayedOnce.value = false
         playbackGeneration++
         internalRetryEnabled = true
@@ -449,6 +465,7 @@ class PlayerController(context: Context) {
             currentPlayer.prepare()
             currentPlayer.playWhenReady = true
         }.onFailure {
+            _isLoading.value = false
             _error.value = "Поток недоступен"
         }
     }
@@ -463,6 +480,7 @@ class PlayerController(context: Context) {
         }
 
         val generation = ++playbackGeneration
+        _isLoading.value = true
         _hasPlayedOnce.value = false
         internalRetryEnabled = false
         suppressBufferRecovery = suppressRecovery
@@ -476,6 +494,7 @@ class PlayerController(context: Context) {
         try {
             for ((index, url) in candidates.withIndex()) {
                 if (generation != playbackGeneration || released) return -1
+                _isLoading.value = true
                 lastUrl = url
                 _error.value = null
                 _waitingForNetwork.value = false
@@ -530,10 +549,12 @@ class PlayerController(context: Context) {
             if (generation == playbackGeneration) {
                 internalRetryEnabled = true
                 suppressBufferRecovery = false
+                if (currentPlayer.playbackState != Player.STATE_BUFFERING) _isLoading.value = false
             }
         }
 
         if (generation == playbackGeneration) {
+            _isLoading.value = false
             _error.value = "Поток недоступен"
             runCatching { currentPlayer.playWhenReady = false }
         }
@@ -543,6 +564,7 @@ class PlayerController(context: Context) {
     fun toggle() {
         if (released) return
         if (currentPlayer.isPlaying || currentPlayer.playWhenReady) {
+            _isLoading.value = false
             userPaused = true
             resumeAfterInterruption = false
             currentPlayer.pause()
@@ -558,6 +580,7 @@ class PlayerController(context: Context) {
 
     fun stop() {
         if (released) return
+        _isLoading.value = false
         playbackGeneration++
         _hasPlayedOnce.value = false
         lastUrl = null
@@ -586,6 +609,7 @@ class PlayerController(context: Context) {
 
     fun pause() {
         if (!released) {
+            _isLoading.value = false
             userPaused = true
             resumeAfterInterruption = false
             currentPlayer.pause()

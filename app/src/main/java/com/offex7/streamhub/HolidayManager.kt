@@ -84,15 +84,24 @@ object HolidayManager {
             day == it.date || (it.durationDays > 1 && day == it.date.plusDays((it.durationDays - 1).toLong()))
         }.map { HolidayOccurrence(it, day) }
 
-    fun pendingToday(context: Context, day: LocalDate = LocalDate.now()): List<HolidayOccurrence> =
+    suspend fun pendingToday(context: Context, day: LocalDate = LocalDate.now()): List<HolidayOccurrence> =
         holidaysOn(context, day).filterNot { wasDialogShown(context, it) }
 
-    fun markDialogShown(context: Context, occurrence: HolidayOccurrence) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("dialog:${occurrence.occurrenceDate}:${occurrence.holiday.name}", true).apply()
+    suspend fun markDialogShown(context: Context, occurrence: HolidayOccurrence) {
+        SettingsStore(context.applicationContext)
+            .markHolidayDialogShown(occurrence.occurrenceDate, occurrence.holiday.name)
     }
 
-    private fun wasDialogShown(context: Context, occurrence: HolidayOccurrence): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("dialog:${occurrence.occurrenceDate}:${occurrence.holiday.name}", false)
+    suspend fun wasDialogShown(context: Context, occurrence: HolidayOccurrence): Boolean {
+        val store = SettingsStore(context.applicationContext)
+        if (store.hasHolidayDialogBeenShown(occurrence.occurrenceDate, occurrence.holiday.name)) return true
+        // Migrate a viewed flag saved by v5.2 from SharedPreferences to DataStore.
+        val legacyKey = "dialog:${occurrence.occurrenceDate}:${occurrence.holiday.name}"
+        val legacyShown = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(legacyKey, false)
+        if (legacyShown) store.markHolidayDialogShown(occurrence.occurrenceDate, occurrence.holiday.name)
+        return legacyShown
+    }
 
     fun wasPushSent(context: Context, occurrence: HolidayOccurrence): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("push:${occurrence.occurrenceDate}:${occurrence.holiday.name}", false)
@@ -124,7 +133,7 @@ object HolidayManager {
         }
         val now = LocalDateTime.now()
         val day = now.toLocalDate()
-        val hasPendingToday = holidaysOn(context, day).any { !wasPushSent(context, it) }
+        val hasPendingToday = holidaysOn(context, day).any { !wasPushSent(context, it) && !wasDialogShown(context, it) }
         val target = when {
             hasPendingToday && now.hour in 9..17 -> now.plusSeconds(8)
             hasPendingToday && now.hour < 9 -> day.atTime(9, 0)

@@ -2044,7 +2044,7 @@ private fun App(
 
             holidayQueue.firstOrNull()?.let { currentHoliday ->
                 HolidayDialog(occurrence = currentHoliday) {
-                    HolidayManager.markDialogShown(appContext, currentHoliday)
+                    scope.launch { HolidayManager.markDialogShown(appContext, currentHoliday) }
                     holidayQueue = holidayQueue.drop(1)
                 }
             }

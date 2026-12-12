@@ -244,6 +244,7 @@ fun TvV8Screen(
     val waiting by player.waitingForNetwork.collectAsStateWithLifecycle()
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
     val buffering by player.buffering.collectAsStateWithLifecycle()
+    val loading by player.isLoading.collectAsStateWithLifecycle()
     val hasPlayedOnce by player.hasPlayedOnce.collectAsStateWithLifecycle()
     val playerInstance by player.playerInstance.collectAsStateWithLifecycle()
     val focusRequester = FocusRequester()
@@ -808,6 +809,7 @@ fun TvV8Screen(
             favoriteChannels = favoriteChannels,
             error = if (notice == null && !isSwitching) error else null,
             waiting = isSwitching || waiting || !network,
+            loading = loading,
             isPlaying = if (isSwitching) true else isPlaying,
             noticeMessage = notice,
             sleepRemaining = sleepRemaining,
@@ -2117,6 +2119,7 @@ private fun TvV9Player(
     favoriteChannels: List<Triple<Int, StreamItem, AvailabilityStatus>>,
     error: String?,
     waiting: Boolean,
+    loading: Boolean,
     isPlaying: Boolean,
     noticeMessage: String?,
     sleepRemaining: Long,
@@ -2476,7 +2479,7 @@ private fun TvV9Player(
                 }
         )
 
-        val showLoading = switching || waiting || error != null || buffering
+        val showLoading = loading || error != null
 
         if (locked && !pipMode) {
             IconButton(
