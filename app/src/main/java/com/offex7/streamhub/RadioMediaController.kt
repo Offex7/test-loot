@@ -40,6 +40,7 @@ class RadioMediaController(context: Context) {
     val buffering: StateFlow<Boolean> = _buffering.asStateFlow()
     private val _bufferPercent = MutableStateFlow(0)
     val bufferPercent: StateFlow<Int> = _bufferPercent.asStateFlow()
+    val listeningTimeMs: StateFlow<Long> = RadioPlaybackTimerState.elapsedMs
 
     private var bufferingGeneration = 0L
     private var fadeAnimator: ValueAnimator? = null
@@ -139,6 +140,10 @@ class RadioMediaController(context: Context) {
             if (released) return@post
             controller?.let(::syncPlaybackState)
         }
+    }
+
+    fun resetListeningTimer() {
+        RadioPlaybackTimerState.reset()
     }
 
     /** Restores the list selection from DataStore when the MediaSession is idle after a cold start. */

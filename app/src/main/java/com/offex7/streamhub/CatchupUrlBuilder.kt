@@ -30,9 +30,15 @@ internal object CatchupUrlBuilder {
         else -> null
     }
 
-    fun build(channel: StreamItem, nowEpochSeconds: Long = System.currentTimeMillis() / 1000L): String? {
+    fun build(channel: StreamItem, nowEpochSeconds: Long = System.currentTimeMillis() / 1000L): String? =
+        runCatching { buildInternal(channel, nowEpochSeconds) }.getOrNull()
+
+    private fun buildInternal(channel: StreamItem, nowEpochSeconds: Long): String? {
+        if (channel.url.isBlank()) return null
         val mode = normalizeMode(channel.catchupMode)
         val source = channel.catchupSource?.trim()?.takeIf { it.isNotEmpty() }
+        val hasCatchupMetadata = source != null || mode != null || (channel.catchupDays ?: 0) > 0
+        if (!hasCatchupMetadata) return null
         // catchup-days is archive retention; request a bounded segment, not the entire retention period.
         val windowSeconds = if ((channel.catchupDays ?: 0) > 0) MAX_WINDOW_SECONDS else DEFAULT_WINDOW_SECONDS
         val end = nowEpochSeconds.coerceAtLeast(1L)

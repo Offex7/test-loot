@@ -639,11 +639,27 @@ fun TvV8Screen(
                     val candidate = channels[cursor]
                     selectedIndex = cursor
                     player.setActiveChannelId(candidate.name)
-                    val archiveUrl = CatchupUrlBuilder.build(candidate)
-                    val playbackUrls = if (archiveUrl != null) {
-                        listOf(archiveUrl, candidate.url)
+                    val liveUrl = candidate.url.trim()
+                    val hasCatchupMetadata = !candidate.catchupSource.isNullOrBlank() ||
+                        !candidate.catchupMode.isNullOrBlank() ||
+                        (candidate.catchupDays ?: 0) > 0
+                    val archiveUrl = if (hasCatchupMetadata) {
+                        runCatching { CatchupUrlBuilder.build(candidate) }
+                            .onFailure { error ->
+                                LogExporter.log(
+                                    "Ignoring invalid catch-up URL for " + candidate.name + ": " +
+                                        (error.message ?: error.javaClass.simpleName)
+                                )
+                            }
+                            .getOrNull()
                     } else {
-                        listOf(candidate.url)
+                        null
+                    }
+                    val playbackUrls = buildList {
+                        archiveUrl?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        if (liveUrl.startsWith("http://", true) || liveUrl.startsWith("https://", true)) {
+                            add(liveUrl)
+                        }
                     }
                     val result = player.playWithFallback(
                         playbackUrls,

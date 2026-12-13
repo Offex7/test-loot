@@ -53,15 +53,15 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
 
-      - name: Verify committed v5.5.1 source version and Android SDK
+      - name: Verify committed v5.5.5 source version and Android SDK
         run: |
           set -e
           grep -q 'compileSdk = 37' app/build.gradle.kts
           grep -q 'compileSdkMinor = 1' app/build.gradle.kts
           grep -q 'minSdk = 31' app/build.gradle.kts
           grep -q 'targetSdk = 37' app/build.gradle.kts
-          grep -q 'versionCode = 46' app/build.gradle.kts
-          grep -q 'versionName = "5.5.1"' app/build.gradle.kts
+          grep -q 'versionCode = 47' app/build.gradle.kts
+          grep -q 'versionName = "5.5.5"' app/build.gradle.kts
 
       - name: Install and checksum the provided Unistar logo
         run: |
@@ -75,7 +75,7 @@ jobs:
             git push origin HEAD:main
           fi
 
-      - name: Validate Radio.TV v5.5.1 sources
+      - name: Validate Radio.TV v5.5.5 sources
         run: |
           set -e
           python3 - <<'PY'
@@ -121,10 +121,11 @@ jobs:
               "tv_source_urls_v5_5_1": 'PlaylistSource("Источник 1 — default", "https://m3u.su/dzmo")' in models and 'PlaylistSource("Источник 2 - rezerv1", "https://m3u.su/tru")' in models and 'PlaylistSource("Источник 3 - rezerv2", "https://raw.githubusercontent.com/CrocoUser/zabava-project/refs/heads/main/zabava-ef.m3u")' in models and 'PlaylistSource("Источник 4 - WORLD", "https://romaxa55.github.io/world_ip_tv/output/index.m3u")' in models and 'PlaylistSource("Источник 5 - MOBILE", "https://m3u.su/dzm2")' in models,
               "wear_adaptive_box_constraints": "BoxWithConstraints" in Path("wear/src/main/java/com/offex7/streamhub/wear/WearMainActivity.kt").read_text(encoding="utf-8") and "maxWidth < 190.dp" in Path("wear/src/main/java/com/offex7/streamhub/wear/WearMainActivity.kt").read_text(encoding="utf-8"),
               "radio_audio_focus_duck_pause_and_resume": "AudioManager.AUDIOFOCUS_GAIN)" in media and "AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK" in media and "focusPausedPlayback" in media and "setWillPauseWhenDucked(false)" in media,
+              "tv_live_url_survives_missing_catchup_metadata": "candidate.catchupSource.isNullOrBlank()" in tv and "candidate.catchupMode.isNullOrBlank()" in tv and "runCatching { CatchupUrlBuilder.build(candidate) }" in tv and "hasCatchupMetadata" in catchup_builder and "if (!hasCatchupMetadata) return null" in catchup_builder,
               "catchup_regex_single_escape_verified": r'private val tokenPattern = Regex("""(?:\$\{|\{)' in catchup_builder and r'private val tokenPattern = Regex("""(?:\\$\\{|\\{)' not in catchup_builder,
               "tv_playlist_catchup_metadata_is_optional": "var currentCatchupDays: Int? = null" in tv_playlist and "currentCatchupDays = null" in tv_playlist and "catchupDays?.takeIf" in tv_playlist and "runCatching { CatchupUrlBuilder.normalizeMode(attr(line, \"catchup\")) }" in tv_playlist,
               "radio_focus_permanent_loss_no_autoresume": "resumeAfterInterruption = false" in media and "userStopped = true" in media and "focusPausedPlayback = false" in media and "setWillPauseWhenDucked(false)" in media,
-              "version": "versionCode = 46" in gradle and 'versionName = "5.5.1"' in gradle,
+              "version": "versionCode = 47" in gradle and 'versionName = "5.5.5"' in gradle,
               "wear_module_and_data_layer": Path("wear/build.gradle.kts").is_file() and Path("wear/src/main/AndroidManifest.xml").is_file() and 'applicationId = "com.offex7.streamhub"' in Path("wear/build.gradle.kts").read_text(encoding="utf-8") and "WearRadioListenerService" in manifest and "WearStateListenerService" in Path("wear/src/main/AndroidManifest.xml").read_text(encoding="utf-8") and "play-services-wearable" in gradle,
               "local_network_rationale_and_denial_ui": "localNetworkExplanationVisible" in main and "Нет доступа к сети. Разрешите в настройках" in main and "ОТКРЫТЬ НАСТРОЙКИ" in main,
               "android17_media_fgs_and_notifications": "targetSdk = 37" in gradle and "android.permission.POST_NOTIFICATIONS" in manifest and 'android:name=".RadioPlaybackService"' in manifest and 'android:foregroundServiceType="mediaPlayback"' in manifest and "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" in manifest,
@@ -268,7 +269,7 @@ jobs:
               "updater_failure_message": "Не удалось скачать обновление. Проверьте стабильность соединения и попробуйте позже" in updater,
               "update_dialog_typography": "fontSize = 12.sp" in update_banner and "lineHeight = 17.sp" in update_banner and "heightIn(max = maxPanelHeight)" in update_banner and "verticalScroll(rememberScrollState())" in update_banner,
               "telegram_star_rounded": "quadraticTo(current.x, current.y, end.x, end.y)" in main and "drawPath(path, Color(0xFFFFD740))" in main and '"★"' not in main,
-              "radio_timer_only_while_playing": "timerAwaitingAudioStart" in main and "timerStateInitialized" in main and "if (timerStartedAtMs <= 0L) timerStartedAtMs = now" in main and "LaunchedEffect(connected, playing, index, timerTargetKey, timerAwaitingAudioStart, timerStateInitialized)" in main and "if (playing && stationKey != null" in main and "timerStore.reset()" in main and "timerStore.pause(now)" not in main and "timerStore.resume(now)" not in main and "radioTimerStore.resumeIfNeeded" in media and "radioTimerStore.pauseIfRunning" in media and "recoverAfterProcessRestart" in radio_timer_store,
+              "radio_timer_service_absolute_clock_stateflow": "SystemClock.elapsedRealtime()" in media and "startTimestamp" in media and "accumulatedPauseTime" in media and "pauseStartTimestamp" in media and "RadioPlaybackTimerState" in media and "listeningTimeMs: StateFlow<Long>" in radio_controller and "listeningTimeMs by player.listeningTimeMs.collectAsState()" in main and "radioTimerStore.resumeIfNeeded" in media and "radioTimerStore.pauseIfRunning" in media and "recoverAfterProcessRestart" in radio_timer_store and "timerNowMs" not in main,
               "scroll_arrow_manual_only_2_5": "sample.isScrolling && moved" in arrows and "delay(2_000L)" in arrows and "delay(5_000L)" in arrows and "pinnedAtBottom" in arrows and "ignoreProgrammaticScrollState" in arrows,
               "orientation_system_managed": 'android:screenOrientation="unspecified"' in manifest and "SensorManager" not in main and "TYPE_ACCELEROMETER" not in main,
               "versioned_user_agent_all_clients": '"Radio.TV/4.8"' in main and '"Radio.TV/4.8"' in playlist and tv_playlist.count('"Radio.TV/4.8"') >= 2,
@@ -318,7 +319,7 @@ jobs:
               "v4_18_epg_progress_content_length": 'response.header("Content-Length")' in epg_source and "reportDownloadedBytes" in epg_source and "downloadProgressPercent" in epg_source and '... $it%' in tv and "LinearProgressIndicator(" in tv,
               "v4_18_epg_info_requires_programmes": "hasEpgProgrammes = epgAvailabilityKnown &&" in tv and "if (showEpgInfoButton && hasEpgProgrammes)" in tv and "channelIdsWithCurrentProgrammes" in epg_source,
               "v4_18_playlist_limit_message_in_dialog": "addDialogError" in main and "Можно добавить не более 5 пользовательских плейлистов" in main and 'notify("Можно добавить не более 5 пользовательских плейлистов"' not in main,
-              "v5_0_1_android_12_floor_android_17_target": "compileSdk = 37" in gradle and "compileSdkMinor = 1" in gradle and "minSdk = 31" in gradle and "targetSdk = 37" in gradle and "versionCode = 46" in gradle and 'versionName = "5.5.1"' in gradle,
+              "v5_0_1_android_12_floor_android_17_target": "compileSdk = 37" in gradle and "compileSdkMinor = 1" in gradle and "minSdk = 31" in gradle and "targetSdk = 37" in gradle and "versionCode = 47" in gradle and 'versionName = "5.5.5"' in gradle,
               "v4_21_update_pause_resume_cancel_and_70h_dismissal": "Загрузить" in Path("app/src/main/java/com/offex7/streamhub/UpdateBannerV38.kt").read_text(encoding="utf-8") and "Отменить" in Path("app/src/main/java/com/offex7/streamhub/UpdateBannerV38.kt").read_text(encoding="utf-8") and "70L * 60L * 60L * 1000L" in main and "Range" in (root / "src/main/java/com/offex7/streamhub/AppUpdateManager.kt").read_text(encoding="utf-8"),
               "v4_21_epg_fallback": 'http://epg.one/edem.xml.gz' in epg_source and "programmesFromUrl(FALLBACK_EPG_URL, tvgId)" in epg_source and "Нет данных о телепрограмме" in tv,
               "v4_21_lazy_ping_bounded_to_four": "Semaphore(4)" in Path("app/src/main/java/com/offex7/streamhub/TvChannelPingRepository.kt").read_text(encoding="utf-8") and "Random.nextLong(30L, 221L)" in Path("app/src/main/java/com/offex7/streamhub/TvChannelPingRepository.kt").read_text(encoding="utf-8") and "channels.take(10)" in tv and "visibleItemsInfo" in tv,
@@ -336,8 +337,8 @@ jobs:
           for name, ok in checks.items():
               print(("PASS" if ok else "FAIL") + ": " + name)
           if failures:
-              raise SystemExit("v5.5.1 source validation failed: " + ", ".join(failures))
-          print("All Radio.TV v5.5.1 source checks passed.")
+              raise SystemExit("v5.5.5 source validation failed: " + ", ".join(failures))
+          print("All Radio.TV v5.5.5 source checks passed.")
           PY
 
       - name: Verify existing signing keystore
@@ -359,7 +360,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: Radio-TV-v5.5.1-debug-build-log
+          name: Radio-TV-v5.5.5-debug-build-log
           path: build-debug.log
           if-no-files-found: warn
 
@@ -374,60 +375,60 @@ jobs:
           set -e
           WEAR_APK=$(find wear/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
           test -n "$WEAR_APK"
-          cp "$WEAR_APK" Radio-TV-v5.5.1-Wear.apk
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose Radio-TV-v5.5.1-Wear.apk
-          WEAR_CERT=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs Radio-TV-v5.5.1-Wear.apk | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          cp "$WEAR_APK" Radio-TV-v5.5.5-Wear.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose Radio-TV-v5.5.5-Wear.apk
+          WEAR_CERT=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs Radio-TV-v5.5.5-Wear.apk | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
           KEY_CERT=$(sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' key.txt | tr -d ' :' | tr '[:upper:]' '[:lower:]')
           test "$WEAR_CERT" = "$KEY_CERT"
-          WEAR_BADGING=$(aapt2 dump badging Radio-TV-v5.5.1-Wear.apk | head -n 1)
+          WEAR_BADGING=$(aapt2 dump badging Radio-TV-v5.5.5-Wear.apk | head -n 1)
           echo "$WEAR_BADGING"
           echo "$WEAR_BADGING" | grep -q "name='com.offex7.streamhub'"
-          echo "$WEAR_BADGING" | grep -q "versionCode='46'"
-          echo "$WEAR_BADGING" | grep -q "versionName='5.5.1'"
+          echo "$WEAR_BADGING" | grep -q "versionCode='47'"
+          echo "$WEAR_BADGING" | grep -q "versionName='5.5.5'"
 
       - name: Verify APK package, version, signature and checksum
         run: |
           set -e
           APK=$(find app/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
           test -n "$APK"
-          cp "$APK" Radio-TV-v5.5.1.apk
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose Radio-TV-v5.5.1.apk
-          APK_CERT=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs Radio-TV-v5.5.1.apk | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          cp "$APK" Radio-TV-v5.5.5.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose Radio-TV-v5.5.5.apk
+          APK_CERT=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs Radio-TV-v5.5.5.apk | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
           KEY_CERT=$(sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' key.txt | tr -d ' :' | tr '[:upper:]' '[:lower:]')
           test -n "$APK_CERT"
           test -n "$KEY_CERT"
           echo "APK signer certificate SHA-256: $APK_CERT"
           echo "Keystore certificate SHA-256:   $KEY_CERT"
           test "$KEY_CERT" = "$APK_CERT"
-          BADGING=$(aapt2 dump badging Radio-TV-v5.5.1.apk | head -n 1)
+          BADGING=$(aapt2 dump badging Radio-TV-v5.5.5.apk | head -n 1)
           echo "$BADGING"
           echo "$BADGING" | grep -q "name='com.offex7.streamhub'"
-          echo "$BADGING" | grep -q "versionCode='46'"
-          echo "$BADGING" | grep -q "versionName='5.5.1'"
-          sha256sum Radio-TV-v5.5.1.apk
-          ls -lh Radio-TV-v5.5.1.apk
+          echo "$BADGING" | grep -q "versionCode='47'"
+          echo "$BADGING" | grep -q "versionName='5.5.5'"
+          sha256sum Radio-TV-v5.5.5.apk
+          ls -lh Radio-TV-v5.5.5.apk
 
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Radio-TV-v5.5.1-APK
-          path: Radio-TV-v5.5.1.apk
+          name: Radio-TV-v5.5.5-APK
+          path: Radio-TV-v5.5.5.apk
           if-no-files-found: error
 
       - name: Upload Wear OS APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Radio-TV-v5.5.1-Wear-APK
-          path: Radio-TV-v5.5.1-Wear.apk
+          name: Radio-TV-v5.5.5-Wear-APK
+          path: Radio-TV-v5.5.5-Wear.apk
           if-no-files-found: error
 
       - name: Package final source ZIP
-        run: git archive --format=zip HEAD -o Radio-TV-v5.5.1-source.zip
+        run: git archive --format=zip HEAD -o Radio-TV-v5.5.5-source.zip
 
       - name: Upload source ZIP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Radio-TV-v5.5.1-Source
-          path: Radio-TV-v5.5.1-source.zip
+          name: Radio-TV-v5.5.5-Source
+          path: Radio-TV-v5.5.5-source.zip
           if-no-files-found: error
 

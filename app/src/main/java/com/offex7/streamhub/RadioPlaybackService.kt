@@ -15,6 +15,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -32,8 +33,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+internal object RadioPlaybackTimerState {
+    private val _elapsedMs = MutableStateFlow(0L)
+    val elapsedMs: StateFlow<Long> = _elapsedMs.asStateFlow()
+    private val _resetRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val resetRequests = _resetRequests.asSharedFlow()
+
+    fun publish(value: Long) {
+        _elapsedMs.value = value.coerceAtLeast(0L)
+    }
+
+    fun reset() {
+        publish(0L)
+        _resetRequests.tryEmit(Unit)
+    }
+}
 
 class RadioPlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
@@ -139,6 +161,85 @@ class RadioPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun publishListeningTime(now: Long = SystemClock.elapsedRealtime()) {
+        if (!timerClockStarted) return
+        val effectiveNow = pauseStartTimestamp ?: now
+        val elapsed = (effectiveNow - startTimestamp - accumulatedPauseTime).coerceAtLeast(0L)
+        RadioPlaybackTimerState.publish(elapsed)
+    }
+
+    private fun startListeningTimer(baseElapsedMs: Long, stationId: String) {
+        val now = SystemClock.elapsedRealtime()
+        startTimestamp = now - baseElapsedMs.coerceAtLeast(0L)
+        accumulatedPauseTime = 0L
+        pauseStartTimestamp = if (radioPlayer?.isPlaying == true) null else now
+        timerClockStarted = true
+        timerStationId = stationId
+        pendingTimerStationId = null
+        publishListeningTime(now)
+        mainHandler.removeCallbacks(timerUiTickRunnable)
+        if (pauseStartTimestamp == null) mainHandler.postDelayed(timerUiTickRunnable, 1_000L)
+    }
+
+    private fun pauseListeningTimer() {
+        if (!timerClockStarted || pauseStartTimestamp != null) return
+        val now = SystemClock.elapsedRealtime()
+        pauseStartTimestamp = now
+        publishListeningTime(now)
+        mainHandler.removeCallbacks(timerUiTickRunnable)
+    }
+
+    private fun resumeListeningTimer() {
+        if (!timerClockStarted) return
+        val now = SystemClock.elapsedRealtime()
+        pauseStartTimestamp?.let { pausedAt ->
+            accumulatedPauseTime += (now - pausedAt).coerceAtLeast(0L)
+            pauseStartTimestamp = null
+        }
+        publishListeningTime(now)
+        if (radioPlayer?.isPlaying == true) {
+            mainHandler.removeCallbacks(timerUiTickRunnable)
+            mainHandler.postDelayed(timerUiTickRunnable, 1_000L)
+        }
+    }
+
+    private fun resetListeningTimerClock() {
+        timerStartGeneration++
+        startTimestamp = 0L
+        accumulatedPauseTime = 0L
+        pauseStartTimestamp = null
+        timerClockStarted = false
+        timerStationId = null
+        pendingTimerStationId = null
+        mainHandler.removeCallbacks(timerUiTickRunnable)
+        RadioPlaybackTimerState.publish(0L)
+        launchTimerTask { radioTimerStore.reset() }
+    }
+
+    private fun ensureListeningTimerForStation(player: ExoPlayer, stationId: String) {
+        if (timerClockStarted && timerStationId == stationId) {
+            resumeListeningTimer()
+            launchTimerTask {
+                radioTimerStore.resumeIfNeeded(System.currentTimeMillis(), stationId)
+            }
+            return
+        }
+        if (pendingTimerStationId == stationId) return
+        pendingTimerStationId = stationId
+        val generation = ++timerStartGeneration
+        launchTimerTask {
+            val persisted = radioTimerStore.resumeIfNeeded(System.currentTimeMillis(), stationId)
+            mainHandler.post {
+                if (generation != timerStartGeneration) return@post
+                pendingTimerStationId = null
+                if (destroying || radioPlayer !== player ||
+                    player.currentMediaItem?.mediaId != stationId) return@post
+                startListeningTimer(persisted.elapsedMs, stationId)
+                if (!player.isPlaying) pauseListeningTimer()
+            }
+        }
+    }
+
     private lateinit var settingsStore: SettingsStore
     private lateinit var radioTimerStore: RadioTimerStore
     private val timerRecovery = CompletableDeferred<Unit>()
@@ -146,9 +247,31 @@ class RadioPlaybackService : MediaSessionService() {
     private val timerCheckpointRunnable = object : Runnable {
         override fun run() {
             val player = radioPlayer ?: return
-            if (destroying || player?.isPlaying != true) return
+            if (destroying || player.isPlaying != true) return
             launchTimerTask { radioTimerStore.checkpoint(System.currentTimeMillis()) }
             mainHandler.postDelayed(this, 5_000L)
+        }
+    }
+
+    // Monotonic clock owned by the foreground playback service.
+    private var startTimestamp = 0L
+    private var accumulatedPauseTime = 0L
+    private var pauseStartTimestamp: Long? = null
+    private var timerClockStarted = false
+    private var timerStationId: String? = null
+    private var pendingTimerStationId: String? = null
+    private var timerStartGeneration = 0L
+
+    private val timerUiTickRunnable = object : Runnable {
+        override fun run() {
+            if (destroying || !timerClockStarted || pauseStartTimestamp != null) return
+            val player = radioPlayer ?: return
+            if (!player.isPlaying) {
+                pauseListeningTimer()
+                return
+            }
+            publishListeningTime()
+            mainHandler.postDelayed(this, 1_000L)
         }
     }
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -182,6 +305,7 @@ class RadioPlaybackService : MediaSessionService() {
                     resumeAfterInterruption = false
                     focusPausedPlayback = player.isPlaying || player.playWhenReady
                     if (focusPausedPlayback) {
+                        pauseListeningTimer()
                         internalFocusPause = true
                         player.pause()
                     }
@@ -197,6 +321,7 @@ class RadioPlaybackService : MediaSessionService() {
                         animateFocusVolume(player, focusRestoreVolume, 180L)
                     }
                     if (player.isPlaying || player.playWhenReady) {
+                        pauseListeningTimer()
                         internalFocusPause = true
                         player.pause()
                     }
@@ -212,6 +337,7 @@ class RadioPlaybackService : MediaSessionService() {
                     if (focusPausedPlayback && !userPaused && !userStopped) {
                         focusPausedPlayback = false
                         player.play()
+                        resumeListeningTimer()
                         LogExporter.log("Transient audio focus regained; radio playback resumed")
                     }
                 }
@@ -290,10 +416,19 @@ class RadioPlaybackService : MediaSessionService() {
         radioTimerStore = RadioTimerStore(applicationContext)
         serviceScope.launch {
             try {
-                runCatching { radioTimerStore.recoverAfterProcessRestart() }
+                val recovered = runCatching { radioTimerStore.recoverAfterProcessRestart() }
                     .onFailure { error -> LogExporter.log("Radio timer recovery failed: " + (error.message ?: error.javaClass.simpleName)) }
+                    .getOrDefault(RadioTimerState(0L, 0L))
+                mainHandler.post {
+                    if (!timerClockStarted) RadioPlaybackTimerState.publish(recovered.elapsedMs)
+                }
             } finally {
                 timerRecovery.complete(Unit)
+            }
+        }
+        serviceScope.launch {
+            RadioPlaybackTimerState.resetRequests.collect {
+                resetListeningTimerClock()
             }
         }
         audioManager = getSystemService(AudioManager::class.java)
@@ -347,13 +482,13 @@ class RadioPlaybackService : MediaSessionService() {
                 if (!destroying) {
                     if (isPlaying) {
                         mainHandler.removeCallbacks(timerCheckpointRunnable)
-                        launchTimerTask {
-                            val now = System.currentTimeMillis()
-                            player.currentMediaItem?.mediaId?.let { radioTimerStore.resumeIfNeeded(now, it) }
-                        }
+                        val stationId = player.currentMediaItem?.mediaId
+                            ?: player.currentMediaItem?.localConfiguration?.uri?.toString()
+                        if (!stationId.isNullOrBlank()) ensureListeningTimerForStation(player, stationId)
                         mainHandler.postDelayed(timerCheckpointRunnable, 5_000L)
                     } else {
                         mainHandler.removeCallbacks(timerCheckpointRunnable)
+                        pauseListeningTimer()
                         launchTimerTask { radioTimerStore.pauseIfRunning(System.currentTimeMillis()) }
                     }
                 }
@@ -362,9 +497,7 @@ class RadioPlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (!destroying && player.isPlaying) {
                     val stationId = mediaItem?.mediaId ?: mediaItem?.localConfiguration?.uri?.toString()
-                    if (!stationId.isNullOrBlank()) {
-                        launchTimerTask { radioTimerStore.resumeIfNeeded(System.currentTimeMillis(), stationId) }
-                    }
+                    if (!stationId.isNullOrBlank()) ensureListeningTimerForStation(player, stationId)
                 }
             }
 
@@ -420,6 +553,7 @@ class RadioPlaybackService : MediaSessionService() {
                         }
                         if (!destroying) {
                             mainHandler.removeCallbacks(timerCheckpointRunnable)
+                            pauseListeningTimer()
                             launchTimerTask { radioTimerStore.pauseIfRunning(System.currentTimeMillis()) }
                         }
                     }
@@ -435,6 +569,7 @@ class RadioPlaybackService : MediaSessionService() {
                 ) {
                     resumeAfterInterruption = false
                     player.play()
+                    resumeListeningTimer()
                     LogExporter.log("Radio playback suppression cleared; auto-resume")
                 }
             }
@@ -493,6 +628,7 @@ class RadioPlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        pauseListeningTimer()
         destroying = true
         mainHandler.removeCallbacks(timerCheckpointRunnable)
         mainHandler.removeCallbacksAndMessages(null)
