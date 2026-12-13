@@ -45,9 +45,9 @@ internal object CatchupUrlBuilder {
                 else appendQuery(channel.url, "utc=$start&lutc=$end")
             "append" -> expandedSource?.let { appendToLiveUrl(channel.url, it) }
             "flussonic" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
-                ?: buildFlussonicUrl(channel.url, start, durationSeconds, "m3u8")
+                ?: buildFlussonicUrl(channel.url, start, durationSeconds, "archive")
             "flussonic-ts" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
-                ?: buildFlussonicUrl(channel.url, start, durationSeconds, "ts")
+                ?: buildFlussonicUrl(channel.url, start, durationSeconds, "video")
             "xc" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
                 ?: buildXtreamUrl(channel.url, start, durationSeconds)
             "default" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
@@ -139,13 +139,14 @@ internal object CatchupUrlBuilder {
         liveUrl: String,
         start: Long,
         durationSeconds: Long,
-        extension: String
+        playlistPrefix: String
     ): String? {
         val uri = runCatching { URI(liveUrl) }.getOrNull() ?: return null
         val authority = uri.rawAuthority ?: return null
         val path = uri.rawPath.orEmpty()
         val directory = path.substring(0, path.lastIndexOf('/') + 1)
-        val archiveName = "index-$start-$durationSeconds.$extension"
+        // archive-* is a completed DVR interval; video-* is the TS-segment playlist.
+        val archiveName = "$playlistPrefix-$start-$durationSeconds.m3u8"
         val query = uri.rawQuery?.let { "?$it" }.orEmpty()
         return "${uri.scheme}://$authority$directory$archiveName$query"
     }
