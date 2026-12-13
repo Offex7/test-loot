@@ -2728,6 +2728,7 @@ private fun Radio(
     var timerNowMs by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
     var timerTargetKey by rememberSaveable { mutableStateOf<String?>(null) }
     var timerAwaitingAudioStart by rememberSaveable { mutableStateOf(false) }
+    var timerStateInitialized by remember { mutableStateOf(false) }
     var availability by remember { mutableStateOf<Map<String, AvailabilityStatus>>(emptyMap()) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -2760,25 +2761,20 @@ private fun Radio(
         timerElapsedMs = timer.elapsedMs
         timerStartedAtMs = timer.startedAtMs
         timerNowMs = System.currentTimeMillis()
+        timerStateInitialized = true
     }
 
-    // RadioPlaybackService is the single writer for the persistent timer.
-    // Compose snapshots its state and uses the MediaController's real isPlaying flag.
-    LaunchedEffect(connected, playing, index, timerTargetKey, timerAwaitingAudioStart) {
-        if (!connected) return@LaunchedEffect
+    // RadioPlaybackService is the only writer of the persistent timer.
+    // The UI freezes the active segment on MediaController isPlaying=false and starts
+    // a fresh segment on resume, without racing the service's queued DataStore writes.
+    LaunchedEffect(connected, playing, index, timerTargetKey, timerAwaitingAudioStart, timerStateInitialized) {
+        if (!connected || !timerStateInitialized) return@LaunchedEffect
         val stationKey = RADIO_STATIONS.getOrNull(index)?.key
         if (playing && stationKey != null && (timerTargetKey == null || timerTargetKey == stationKey)) {
-            // Allow the service's onIsPlayingChanged(true) DataStore write to complete.
-            var state = timerStore.state()
-            var attempts = 0
-            while (state.startedAtMs <= 0L && attempts < 5) {
-                delay(40L)
-                state = timerStore.state()
-                attempts++
-            }
             val now = System.currentTimeMillis()
-            timerElapsedMs = state.elapsedMs
-            timerStartedAtMs = state.startedAtMs.takeIf { it > 0L } ?: now
+            // A pause already folded its active segment into timerElapsedMs.
+            // Start from now instead of reading a possibly stale pre-pause timestamp.
+            if (timerStartedAtMs <= 0L) timerStartedAtMs = now
             timerNowMs = now
             timerTargetKey = null
             timerAwaitingAudioStart = false
@@ -2788,7 +2784,7 @@ private fun Radio(
             val currentSegmentMs = if (state.startedAtMs > 0L) {
                 (now - state.startedAtMs).coerceAtLeast(0L)
             } else 0L
-            // Freeze at the pause edge; the service persists this segment independently.
+            // Freeze at the pause edge; the service independently persists the same segment.
             timerElapsedMs = state.elapsedMs + currentSegmentMs
             timerStartedAtMs = 0L
             timerNowMs = now
