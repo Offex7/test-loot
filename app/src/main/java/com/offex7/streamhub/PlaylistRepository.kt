@@ -22,8 +22,8 @@ class PlaylistRepository(
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -70,7 +70,7 @@ class PlaylistRepository(
     suspend fun loadSource(sourceKey: String): Result<List<StreamItem>> = withContext(Dispatchers.IO) {
         val source = allSources().firstOrNull { it.key == sourceKey }
             ?: return@withContext Result.failure(IllegalStateException("Источник не найден"))
-        val downloaded = withTimeoutOrNull(15_000L) {
+        val downloaded = withTimeoutOrNull(65_000L) {
             runCatching { download(source.url) }.getOrNull()
         } ?: return@withContext Result.failure(IllegalStateException("Таймаут загрузки источника"))
         runCatching {
@@ -159,7 +159,7 @@ class PlaylistRepository(
         var logo: String? = null
         var epg: String? = null
         var catchupSource: String? = null
-        var catchupDays = 0
+        var catchupDays: Int? = null
         var catchupMode: String? = null
 
         text.lineSequence().map { it.trim().removePrefix("\uFEFF") }.forEach { line ->
@@ -169,9 +169,9 @@ class PlaylistRepository(
                     name = attrRaw(line, "tvg-name")?.trim()?.takeIf { it.isNotBlank() } ?: fallbackName
                     logo = attr(line, "tvg-logo", baseUrl)
                     epg = attr(line, "epg-logo", baseUrl) ?: attr(line, "logo", baseUrl)
-                    catchupMode = CatchupUrlBuilder.normalizeMode(attrRaw(line, "catchup"))
-                    catchupSource = attrRaw(line, "catchup-source")?.trim()?.takeIf { it.isNotBlank() }
-                    catchupDays = attrRaw(line, "catchup-days")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    catchupMode = runCatching { CatchupUrlBuilder.normalizeMode(attrRaw(line, "catchup")) }.getOrNull()
+                    catchupSource = runCatching { attrRaw(line, "catchup-source") }.getOrNull()?.trim()?.takeIf { it.isNotBlank() }
+                    catchupDays = runCatching { attrRaw(line, "catchup-days")?.toIntOrNull()?.coerceAtLeast(0) }.getOrNull()
                 }
                 !line.startsWith("#") && !line.startsWith(";") && name != null && line.isNotBlank() -> {
                     val streamUrl = resolveUrl(baseUrl, line)
@@ -189,7 +189,7 @@ class PlaylistRepository(
                         logo = null
                         epg = null
                         catchupSource = null
-                        catchupDays = 0
+                        catchupDays = null
                         catchupMode = null
                     }
                 }
@@ -229,7 +229,7 @@ class PlaylistRepository(
                     ?.let { value -> append(" catchup=\"$value\"") }
                 it.catchupSource?.takeIf { value -> value.isNotBlank() }
                     ?.let { value -> append(" catchup-source=\"$value\"") }
-                it.catchupDays.takeIf { value -> value > 0 }
+                it.catchupDays?.takeIf { value -> value > 0 }
                     ?.let { value -> append(" catchup-days=\"$value\"") }
             }
             appendLine("#EXTINF:-1$logo$catchup,${it.name}")

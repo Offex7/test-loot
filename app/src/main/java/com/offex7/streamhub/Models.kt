@@ -10,7 +10,7 @@ data class StreamItem(
     val sourceUrls: List<String> = emptyList(),
     val tvgId: String? = null,
     val catchupSource: String? = null,
-    val catchupDays: Int = 0,
+    val catchupDays: Int? = null,
     val catchupMode: String? = null
 ) { val key: String get() = url }
 

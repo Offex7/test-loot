@@ -25,9 +25,9 @@ private data class ParsedTvPlaylist(val items: List<StreamItem>, val epgUrl: Str
 class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore) {
     private val appContext = context.applicationContext
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -52,7 +52,7 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
         val source = sources().firstOrNull { it.key == activeSourceKey }
             ?: return@withContext Result.failure(IllegalStateException("Источник не найден"))
         val loaded = runCatching {
-            withTimeoutOrNull(15_000L) { loadSingle(source) }
+            withTimeoutOrNull(65_000L) { loadSingle(source) }
                 ?: throw IllegalStateException("Таймаут загрузки источника")
         }.getOrElse { return@withContext Result.failure(it) }
 
@@ -135,7 +135,7 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
                         ?.let { append(" catchup=\"" + escape(it) + "\"") }
                     item.catchupSource?.takeIf { it.isNotBlank() }
                         ?.let { append(" catchup-source=\"" + escape(it) + "\"") }
-                    item.catchupDays.takeIf { it > 0 }
+                    item.catchupDays?.takeIf { it > 0 }
                         ?.let { append(" catchup-days=\"" + it + "\"") }
                     append("," + item.name)
                     appendLine()
@@ -169,7 +169,7 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
         var currentGroup: String? = null
         var currentTvgId: String? = null
         var currentCatchupSource: String? = null
-        var currentCatchupDays = 0
+        var currentCatchupDays: Int? = null
         var currentCatchupMode: String? = null
         var epgUrl: String? = null
 
@@ -195,11 +195,10 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
                     currentTvgId = attr(line, "tvg-id")?.trim()?.takeIf { it.isNotBlank() }
                     currentLogo = attr(line, "tvg-logo")?.let { resolveUrl(baseUrl, it) }
                     currentGroup = attr(line, "group-title")?.trim()
-                    currentCatchupMode = CatchupUrlBuilder.normalizeMode(attr(line, "catchup"))
-                    currentCatchupSource = attr(line, "catchup-source")?.trim()
-                        ?.takeIf { it.isNotBlank() }
-                    currentCatchupDays = attr(line, "catchup-days")?.toIntOrNull()
-                        ?.coerceAtLeast(0) ?: 0
+                    currentCatchupMode = runCatching { CatchupUrlBuilder.normalizeMode(attr(line, "catchup")) }.getOrNull()
+                    currentCatchupSource = runCatching { attr(line, "catchup-source") }.getOrNull()
+                        ?.trim()?.takeIf { it.isNotBlank() }
+                    currentCatchupDays = runCatching { attr(line, "catchup-days")?.toIntOrNull()?.coerceAtLeast(0) }.getOrNull()
                 }
 
                 line.startsWith("#EXTGRP", ignoreCase = true) -> {
@@ -227,7 +226,7 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
                     currentGroup = null
                     currentTvgId = null
                     currentCatchupSource = null
-                    currentCatchupDays = 0
+                    currentCatchupDays = null
                     currentCatchupMode = null
                 }
             }

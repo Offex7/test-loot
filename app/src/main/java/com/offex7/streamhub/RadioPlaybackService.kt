@@ -179,6 +179,7 @@ class RadioPlaybackService : MediaSessionService() {
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                     focusHeld = false
+                    resumeAfterInterruption = false
                     focusPausedPlayback = player.isPlaying || player.playWhenReady
                     if (focusPausedPlayback) {
                         internalFocusPause = true
@@ -188,6 +189,8 @@ class RadioPlaybackService : MediaSessionService() {
                 }
                 AudioManager.AUDIOFOCUS_LOSS -> {
                     focusHeld = false
+                    resumeAfterInterruption = false
+                    userStopped = true
                     focusPausedPlayback = false
                     if (ducked) {
                         ducked = false

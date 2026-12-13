@@ -15,6 +15,7 @@ import java.util.Locale
 internal object CatchupUrlBuilder {
     private const val DEFAULT_WINDOW_SECONDS = 60L * 60L
     private const val MAX_WINDOW_SECONDS = 3L * 60L * 60L
+    // Raw Kotlin string: keep regex escapes compatible with java.util.regex.
     // Accept both standard M3U "${start}" and legacy "{start}" forms.
     private val tokenPattern = Regex("""(?:\$\{|\{)([A-Za-z][A-Za-z0-9_]*)}""")
     private val xtreamDateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd:HH-mm", Locale.US)
@@ -33,7 +34,7 @@ internal object CatchupUrlBuilder {
         val mode = normalizeMode(channel.catchupMode)
         val source = channel.catchupSource?.trim()?.takeIf { it.isNotEmpty() }
         // catchup-days is archive retention; request a bounded segment, not the entire retention period.
-        val windowSeconds = if (channel.catchupDays > 0) MAX_WINDOW_SECONDS else DEFAULT_WINDOW_SECONDS
+        val windowSeconds = if ((channel.catchupDays ?: 0) > 0) MAX_WINDOW_SECONDS else DEFAULT_WINDOW_SECONDS
         val end = nowEpochSeconds.coerceAtLeast(1L)
         val start = (end - windowSeconds).coerceAtLeast(1L)
         val durationSeconds = (end - start).coerceAtLeast(1L)
