@@ -55,7 +55,7 @@ internal object CatchupUrlBuilder {
             "default" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
                 ?: if (xtream != null) buildXtreamUrl(channel.url, start, durationSeconds) else null
             null -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
-                ?: if (channel.catchupDays > 0 && xtream != null) buildXtreamUrl(channel.url, start, durationSeconds) else null
+                ?: if ((channel.catchupDays ?: 0) > 0 && xtream != null) buildXtreamUrl(channel.url, start, durationSeconds) else null
             else -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
         }
         return archiveUrl?.takeIf(::isHttpUrl)
