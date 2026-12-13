@@ -37,6 +37,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -113,6 +115,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -120,6 +123,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -635,10 +639,17 @@ fun TvV8Screen(
                     val candidate = channels[cursor]
                     selectedIndex = cursor
                     player.setActiveChannelId(candidate.name)
+                    val archiveUrl = CatchupUrlBuilder.build(candidate)
+                    val playbackUrls = if (archiveUrl != null) {
+                        listOf(archiveUrl, candidate.url)
+                    } else {
+                        listOf(candidate.url)
+                    }
                     val result = player.playWithFallback(
-                        listOf(candidate.url),
+                        playbackUrls,
                         attemptTimeoutMs = 25_000L,
-                        suppressRecovery = fastSwitch
+                        suppressRecovery = fastSwitch,
+                        catchupUrl = archiveUrl
                     )
                     if (result >= 0) {
                         selectedIndex = cursor
@@ -1941,34 +1952,41 @@ private fun TvV9Logo(
             .build()
     }
     var logoLoaded by remember(url) { mutableStateOf(false) }
-    Box(
-        Modifier.size(size).background(TvV9PanelAlt, RoundedCornerShape(10.dp)),
-        contentAlignment = Alignment.Center
+    Column(
+        modifier = Modifier.width(size),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        if (!logoLoaded) {
-            Box(
-                Modifier.fillMaxSize().background(TvV9Red.copy(alpha = if (dimmed) 0.30f else 0.72f), RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    channelName.trim().firstOrNull()?.uppercase(Locale.ROOT) ?: "?",
-                    color = Color.White.copy(alpha = if (dimmed) 0.55f else 1f),
-                    fontSize = (size.value * 0.56f).sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
+        // The fixed image window and Ping are separate layout children.
+        Box(
+            Modifier.size(size).background(TvV9PanelAlt, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!logoLoaded) {
+                Box(
+                    Modifier.fillMaxSize().background(TvV9Red.copy(alpha = if (dimmed) 0.30f else 0.72f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        channelName.trim().firstOrNull()?.uppercase(Locale.ROOT) ?: "?",
+                        color = Color.White.copy(alpha = if (dimmed) 0.55f else 1f),
+                        fontSize = (size.value * 0.56f).sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+            if (!url.isNullOrBlank()) {
+                AsyncImage(
+                    imageLoader = logoImageLoader,
+                    model = request,
+                    contentDescription = null,
+                    modifier = Modifier.size(size.coerceAtMost(96.dp)).alpha(if (dimmed) .4f else 1f),
+                    contentScale = ContentScale.Fit,
+                    filterQuality = if (isListScrolling) androidx.compose.ui.graphics.FilterQuality.Low else androidx.compose.ui.graphics.FilterQuality.Medium,
+                    onState = { state -> logoLoaded = state is AsyncImagePainter.State.Success }
                 )
             }
-        }
-        if (!url.isNullOrBlank()) {
-            AsyncImage(
-                    imageLoader = logoImageLoader,
-                model = request,
-                contentDescription = null,
-                modifier = Modifier.size(size.coerceAtMost(96.dp)).alpha(if (dimmed) .4f else 1f),
-                contentScale = ContentScale.Fit,
-                filterQuality = if (isListScrolling) androidx.compose.ui.graphics.FilterQuality.Low else androidx.compose.ui.graphics.FilterQuality.Medium,
-                onState = { state -> logoLoaded = state is AsyncImagePainter.State.Success }
-            )
         }
         pingResult?.let { ping ->
             val pingColor = when {
@@ -1980,10 +1998,11 @@ private fun TvV9Logo(
             }
             Text(
                 "Ping: " + (ping.latencyMillis?.toString() ?: "—"),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
+                modifier = Modifier.fillMaxWidth(),
                 color = pingColor,
                 fontSize = (size.value * 0.13f).coerceIn(7f, 10f).sp,
                 fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
                 style = TextStyle(shadow = Shadow(color = Color.Black, blurRadius = 4f)),
                 maxLines = 1
             )
@@ -2200,9 +2219,37 @@ private fun TvV9Player(
     val playerWindow = activity?.window
     val feedbackContext = LocalContext.current
     val buffering by player.buffering.collectAsStateWithLifecycle()
+    val isCatchupPlayback by player.isCatchupPlayback.collectAsStateWithLifecycle()
+    var timelinePositionMs by remember(channel.key) { mutableLongStateOf(0L) }
+    var timelineDurationMs by remember(channel.key) { mutableLongStateOf(0L) }
+    var timelineDragging by remember(channel.key) { mutableStateOf(false) }
+    var timelineFocused by remember(channel.key) { mutableStateOf(false) }
     val weakNetworkEvent by player.weakNetworkEvent.collectAsStateWithLifecycle()
     val adaptiveBufferLevel by player.adaptiveBufferLevel.collectAsStateWithLifecycle()
     val bufferPercent by player.bufferPercent.collectAsStateWithLifecycle()
+    LaunchedEffect(playerInstance, channel.key, isCatchupPlayback) {
+        timelineDurationMs = 0L
+        timelinePositionMs = 0L
+        timelineDragging = false
+        if (!isCatchupPlayback) return@LaunchedEffect
+        while (isCatchupPlayback) {
+            val duration = playerInstance.duration
+            if (
+                playerInstance.isCurrentMediaItemSeekable &&
+                duration > 0L &&
+                duration != androidx.media3.common.C.TIME_UNSET
+            ) {
+                timelineDurationMs = duration
+                if (!timelineDragging) {
+                    timelinePositionMs = playerInstance.currentPosition.coerceIn(0L, duration)
+                }
+            } else {
+                timelineDurationMs = 0L
+            }
+            delay(3_000L)
+        }
+    }
+
     val favoriteListState = rememberLazyListState()
     val favoriteFocusers = remember(favoriteChannels.map { it.first }) {
         favoriteChannels.map { FocusRequester() }
@@ -2396,8 +2443,13 @@ private fun TvV9Player(
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { event ->
+                val keyCode = event.nativeKeyEvent.keyCode
+                if (
+                    timelineFocused &&
+                    (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
+                ) return@onPreviewKeyEvent false
                 if (event.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
-                when (event.nativeKeyEvent.keyCode) {
+                when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
                         if (!locked) {
                             if (!controls) controls = true else onPrev()
@@ -2632,6 +2684,79 @@ private fun TvV9Player(
                         }
                     }
 
+                    if (
+                        isCatchupPlayback &&
+                        timelineDurationMs > 0L &&
+                        playerInstance.isCurrentMediaItemSeekable
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout))
+                                .fillMaxWidth()
+                                .widthIn(max = 760.dp)
+                                .padding(horizontal = 24.dp)
+                                .padding(bottom = 92.dp)
+                                .background(Color.Black.copy(alpha = 0.58f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    formatTvTimeline(timelinePositionMs),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Text("АРХИВ", color = TvV9Red, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    formatTvTimeline(timelineDurationMs),
+                                    color = TvV9Gray,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Slider(
+                                value = timelinePositionMs.toFloat().coerceIn(0f, timelineDurationMs.toFloat()),
+                                onValueChange = { value ->
+                                    timelineDragging = true
+                                    timelinePositionMs = value.toLong().coerceIn(0L, timelineDurationMs)
+                                },
+                                onValueChangeFinished = {
+                                    playerInstance.seekTo(timelinePositionMs.coerceIn(0L, timelineDurationMs))
+                                    timelineDragging = false
+                                },
+                                valueRange = 0f..timelineDurationMs.toFloat(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(30.dp)
+                                    .onFocusChanged { timelineFocused = it.isFocused }
+                                    .onPreviewKeyEvent { event ->
+                                        if (!timelineFocused || event.type != KeyEventType.KeyDown) {
+                                            return@onPreviewKeyEvent false
+                                        }
+                                        val stepMs = 30_000L
+                                        val nextPosition = when (event.nativeKeyEvent.keyCode) {
+                                            KeyEvent.KEYCODE_DPAD_LEFT ->
+                                                (timelinePositionMs - stepMs).coerceAtLeast(0L)
+                                            KeyEvent.KEYCODE_DPAD_RIGHT ->
+                                                (timelinePositionMs + stepMs).coerceAtMost(timelineDurationMs)
+                                            else -> return@onPreviewKeyEvent false
+                                        }
+                                        timelineDragging = false
+                                        timelinePositionMs = nextPosition
+                                        playerInstance.seekTo(nextPosition)
+                                        true
+                                    }
+                                    .focusable()
+                            )
+                        }
+                    }
+
                     Row(
                         Modifier
                             .align(Alignment.BottomCenter)
@@ -2747,14 +2872,27 @@ private fun TvV9Player(
                                                                 }
                                                             }
                                                     ) {
-                                                        Text(
-                                                            item.name,
-                                                            Modifier.fillMaxWidth(),
-                                                            color = if (availability == AvailabilityStatus.OFFLINE) TvV9Gray else Color.White,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                            textAlign = TextAlign.Start
-                                                        )
+                                                        Row(
+                                                         Modifier.fillMaxWidth(),
+                                                         verticalAlignment = Alignment.CenterVertically
+                                                     ) {
+                                                         Text(
+                                                             (focusIndex + 1).toString(),
+                                                             modifier = Modifier.width(24.dp),
+                                                             color = TvV9Red,
+                                                             fontWeight = FontWeight.Bold,
+                                                             textAlign = TextAlign.Start,
+                                                             maxLines = 1
+                                                         )
+                                                         Text(
+                                                             item.name,
+                                                             Modifier.weight(1f),
+                                                             color = if (availability == AvailabilityStatus.OFFLINE) TvV9Gray else Color.White,
+                                                             maxLines = 2,
+                                                             overflow = TextOverflow.Ellipsis,
+                                                             textAlign = TextAlign.Start
+                                                         )
+                                                     }
                                                     }
                                                 }
                                             }
@@ -2894,13 +3032,27 @@ private fun TvV9PlayerButton(
     onClick: () -> Unit
 ) {
     val feedbackContext = LocalContext.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressedScale by animateFloatAsState(
+        targetValue = if (pressed) 0.9f else 1f,
+        animationSpec = tween(150),
+        label = "tv-player-button-scale"
+    )
+    val pressedAlpha by animateFloatAsState(
+        targetValue = if (pressed) 0.7f else 1f,
+        animationSpec = tween(150),
+        label = "tv-player-button-alpha"
+    )
     IconButton(
         onClick = {
             InteractionFeedback.click(feedbackContext,hapticsEnabled,soundEnabled,allowSound)
             onClick()
         },
+        interactionSource = interactionSource,
         modifier = Modifier
             .size(48.dp)
+            .graphicsLayer { scaleX = pressedScale; scaleY = pressedScale; alpha = pressedAlpha }
             .background(Color.Black.copy(alpha = .48f), CircleShape)
             .border(1.5.dp, TvV9Red, CircleShape)
             .focusable()
@@ -2919,13 +3071,27 @@ private fun TvV9PlayerButtonLarge(
     onClick: () -> Unit
 ) {
     val feedbackContext = LocalContext.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressedScale by animateFloatAsState(
+        targetValue = if (pressed) 0.9f else 1f,
+        animationSpec = tween(150),
+        label = "tv-player-large-button-scale"
+    )
+    val pressedAlpha by animateFloatAsState(
+        targetValue = if (pressed) 0.7f else 1f,
+        animationSpec = tween(150),
+        label = "tv-player-large-button-alpha"
+    )
     IconButton(
         onClick = {
             InteractionFeedback.click(feedbackContext,hapticsEnabled,soundEnabled,allowSound)
             onClick()
         },
+        interactionSource = interactionSource,
         modifier = Modifier
             .size(60.dp)
+            .graphicsLayer { scaleX = pressedScale; scaleY = pressedScale; alpha = pressedAlpha }
             .background(Color.Black.copy(alpha = .48f), CircleShape)
             .border(1.5.dp, TvV9Red, CircleShape)
             .focusable()
@@ -2940,6 +3106,18 @@ private fun formatTvV9Sleep(milliseconds: Long): String {
         "%02d:%02d".format(totalSeconds / 3600L, (totalSeconds / 60L) % 60L)
     } else {
         "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+    }
+}
+
+private fun formatTvTimeline(milliseconds: Long): String {
+    val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds / 60L) % 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        "%02d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%02d:%02d".format(minutes, seconds)
     }
 }
 

@@ -98,20 +98,22 @@ object AppUpdateManager {
             checkClient.newCall(request).execute().use { response ->
                 require(response.isSuccessful) { "GitHub API HTTP " + response.code }
                 val json = JSONObject(response.body?.string().orEmpty())
-                val version = json.optString("tag_name").removePrefix("v").removePrefix("V").trim()
-                require(version.isNotBlank()) { "Release tag is empty" }
+                val version = normalizeReleaseVersion(json.optString("tag_name"))
                 if (compareVersions(version, BuildConfig.VERSION_NAME) <= 0) return@use null
-                val expected = "Radio-TV-v" + version + ".apk"
                 val assets = json.optJSONArray("assets") ?: error("Release has no assets")
                 var downloadUrl: String? = null
+                val assetVersionPattern = Regex("""(?i)^Radio-TV-v([0-9][0-9.,]*)\.apk$""")
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
-                    if (asset.optString("name") == expected) {
+                    val assetVersion = assetVersionPattern.matchEntire(asset.optString("name"))
+                        ?.groupValues?.getOrNull(1)
+                        ?.let { runCatching { normalizeReleaseVersion(it) }.getOrNull() }
+                    if (assetVersion == version) {
                         downloadUrl = asset.optString("browser_download_url").takeIf { it.isNotBlank() }
-                        break
+                        if (!downloadUrl.isNullOrBlank()) break
                     }
                 }
-                require(!downloadUrl.isNullOrBlank()) { "APK asset " + expected + " not found" }
+                require(!downloadUrl.isNullOrBlank()) { "APK asset for version " + version + " not found" }
                 AppUpdateInfo(version, json.optString("body").trim().ifBlank { "Доступна новая версия." }, downloadUrl!!)
             }
         }
@@ -252,9 +254,20 @@ object AppUpdateManager {
         context.startActivity(intent)
     }
 
+    private fun normalizeReleaseVersion(raw: String): String {
+        val version = raw.trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .replace(',', '.')
+        require(version.matches(Regex("""\d+(?:\.\d+)*"""))) {
+            "Invalid GitHub release tag: " + raw
+        }
+        return version
+    }
+
     private fun compareVersions(a: String, b: String): Int {
-        val av = a.split('.', '-', '_').map { it.toIntOrNull() ?: 0 }
-        val bv = b.split('.', '-', '_').map { it.toIntOrNull() ?: 0 }
+        val av = a.replace(',', '.').split('.', '-', '_').map { it.toIntOrNull() ?: 0 }
+        val bv = b.replace(',', '.').split('.', '-', '_').map { it.toIntOrNull() ?: 0 }
         val size = maxOf(av.size, bv.size)
         for (i in 0 until size) {
             val x = av.getOrElse(i) { 0 }

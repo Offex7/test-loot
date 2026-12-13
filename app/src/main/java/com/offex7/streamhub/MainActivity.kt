@@ -1530,7 +1530,7 @@ private fun App(
     }
     suspend fun checkForUpdates(isManualCheck: Boolean) {
         if (isManualCheck) {
-            Toast.makeText(appContext, "Запрос получен. Идёт поиск свежей версии Radio.TV...", Toast.LENGTH_LONG).show()
+            notify("Запрос на обновление приложения Radio.TV получен. Идёт поиск новой версии", 7000L)
         }
         if (!networkNow(appContext)) {
             if (isManualCheck) notify("Нет подключения к интернету")
@@ -2072,7 +2072,8 @@ private fun App(
                             notification.orEmpty(),
                             Modifier.weight(1f),
                             fontSize = 13.sp,
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 3
                         )
                         IconButton(
                             onClick = {
