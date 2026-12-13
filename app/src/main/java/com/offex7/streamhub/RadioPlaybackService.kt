@@ -174,7 +174,7 @@ class RadioPlaybackService : MediaSessionService() {
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                     if (!ducked) focusRestoreVolume = player.volume.coerceIn(0f, 1f)
                     ducked = true
-                    animateFocusVolume(player, focusRestoreVolume * 0.22f, 260L)
+                    animateFocusVolume(player, focusRestoreVolume * 0.20f, 260L)
                     LogExporter.log("Audio focus duck requested; radio continues at reduced volume")
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {

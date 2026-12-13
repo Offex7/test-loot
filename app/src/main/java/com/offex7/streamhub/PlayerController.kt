@@ -61,6 +61,9 @@ class PlayerController(context: Context) {
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _isCatchupPlayback = MutableStateFlow(false)
+    val isCatchupPlayback: StateFlow<Boolean> = _isCatchupPlayback.asStateFlow()
+
     private val _bufferPercent = MutableStateFlow(0)
     val bufferPercent: StateFlow<Int> = _bufferPercent.asStateFlow()
 
@@ -470,7 +473,12 @@ class PlayerController(context: Context) {
         }
     }
 
-    suspend fun playWithFallback(urls: List<String>, attemptTimeoutMs: Long = BUFFER_TIMEOUT_MS, suppressRecovery: Boolean = false): Int {
+    suspend fun playWithFallback(
+        urls: List<String>,
+        attemptTimeoutMs: Long = BUFFER_TIMEOUT_MS,
+        suppressRecovery: Boolean = false,
+        catchupUrl: String? = null
+    ): Int {
         if (released) return -1
         val candidates = urls.filter { it.isNotBlank() }.distinct()
         if (candidates.isEmpty()) {
@@ -481,6 +489,7 @@ class PlayerController(context: Context) {
 
         val generation = ++playbackGeneration
         _isLoading.value = true
+        _isCatchupPlayback.value = false
         _hasPlayedOnce.value = false
         internalRetryEnabled = false
         suppressBufferRecovery = suppressRecovery
@@ -506,7 +515,11 @@ class PlayerController(context: Context) {
                 }.isSuccess
                 if (!started) continue
 
-                val timeoutMs = attemptTimeoutMs.coerceAtLeast(300L)
+                val timeoutMs = if (url == catchupUrl) {
+                    minOf(attemptTimeoutMs, 12_000L).coerceAtLeast(300L)
+                } else {
+                    attemptTimeoutMs.coerceAtLeast(300L)
+                }
                 val attemptStartedAt = android.os.SystemClock.elapsedRealtime()
                 var readyWithoutPlaybackAt = 0L
                 while (
@@ -518,6 +531,13 @@ class PlayerController(context: Context) {
                         if (currentPlayer.isPlaying) {
                             _error.value = null
                             internalRetryEnabled = true
+                            _isCatchupPlayback.value = url == catchupUrl
+                            if (_isCatchupPlayback.value) {
+                                val archiveDuration = currentPlayer.duration
+                                if (archiveDuration != androidx.media3.common.C.TIME_UNSET && archiveDuration > 1_000L) {
+                                    currentPlayer.seekTo((archiveDuration - 3_000L).coerceAtLeast(0L))
+                                }
+                            }
                             LogExporter.log("TV channel became ready after " + (android.os.SystemClock.elapsedRealtime() - attemptStartedAt) + "ms")
                             return index
                         }
@@ -581,6 +601,7 @@ class PlayerController(context: Context) {
     fun stop() {
         if (released) return
         _isLoading.value = false
+        _isCatchupPlayback.value = false
         playbackGeneration++
         _hasPlayedOnce.value = false
         lastUrl = null
