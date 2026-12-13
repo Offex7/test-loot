@@ -33,10 +33,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -44,16 +42,19 @@ import kotlinx.coroutines.sync.withLock
 internal object RadioPlaybackTimerState {
     private val _elapsedMs = MutableStateFlow(0L)
     val elapsedMs: StateFlow<Long> = _elapsedMs.asStateFlow()
-    private val _resetRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val resetRequests = _resetRequests.asSharedFlow()
+    @Volatile private var resetHandler: (() -> Unit)? = null
 
     fun publish(value: Long) {
         _elapsedMs.value = value.coerceAtLeast(0L)
     }
 
+    fun setResetHandler(handler: (() -> Unit)?) {
+        resetHandler = handler
+    }
+
     fun reset() {
         publish(0L)
-        _resetRequests.tryEmit(Unit)
+        resetHandler?.invoke()
     }
 }
 
@@ -414,6 +415,13 @@ class RadioPlaybackService : MediaSessionService() {
         super.onCreate()
         settingsStore = SettingsStore(applicationContext)
         radioTimerStore = RadioTimerStore(applicationContext)
+        RadioPlaybackTimerState.setResetHandler {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                resetListeningTimerClock()
+            } else {
+                mainHandler.post { resetListeningTimerClock() }
+            }
+        }
         serviceScope.launch {
             try {
                 val recovered = runCatching { radioTimerStore.recoverAfterProcessRestart() }
@@ -424,11 +432,6 @@ class RadioPlaybackService : MediaSessionService() {
                 }
             } finally {
                 timerRecovery.complete(Unit)
-            }
-        }
-        serviceScope.launch {
-            RadioPlaybackTimerState.resetRequests.collect {
-                resetListeningTimerClock()
             }
         }
         audioManager = getSystemService(AudioManager::class.java)
@@ -629,6 +632,7 @@ class RadioPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         pauseListeningTimer()
+        RadioPlaybackTimerState.setResetHandler(null)
         destroying = true
         mainHandler.removeCallbacks(timerCheckpointRunnable)
         mainHandler.removeCallbacksAndMessages(null)
