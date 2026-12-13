@@ -21,8 +21,9 @@ internal object CatchupUrlBuilder {
     fun normalizeMode(value: String?): String? = when (value?.trim()?.lowercase(Locale.ROOT)) {
         "append" -> "append"
         "default" -> "default"
-        "shift" -> "shift"
-        "flussonic", "fs" -> "flussonic"
+        "shift", "timeshift" -> "shift"
+        "flussonic", "flussonic-hls" -> "flussonic"
+        "flussonic-ts", "fs" -> "flussonic-ts"
         "xc", "xtream", "xtream-codes", "xtream_codes" -> "xc"
         else -> null
     }
@@ -44,7 +45,9 @@ internal object CatchupUrlBuilder {
                 else appendQuery(channel.url, "utc=$start&lutc=$end")
             "append" -> expandedSource?.let { appendToLiveUrl(channel.url, it) }
             "flussonic" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
-                ?: buildFlussonicUrl(channel.url, start, durationSeconds)
+                ?: buildFlussonicUrl(channel.url, start, durationSeconds, "m3u8")
+            "flussonic-ts" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
+                ?: buildFlussonicUrl(channel.url, start, durationSeconds, "ts")
             "xc" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
                 ?: buildXtreamUrl(channel.url, start, durationSeconds)
             "default" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
@@ -132,15 +135,19 @@ internal object CatchupUrlBuilder {
         return runCatching { URI(liveUrl).resolve(candidate).toString() }.getOrNull()
     }
 
-    private fun buildFlussonicUrl(liveUrl: String, start: Long, durationSeconds: Long): String? {
+    private fun buildFlussonicUrl(
+        liveUrl: String,
+        start: Long,
+        durationSeconds: Long,
+        extension: String
+    ): String? {
         val uri = runCatching { URI(liveUrl) }.getOrNull() ?: return null
         val authority = uri.rawAuthority ?: return null
         val path = uri.rawPath.orEmpty()
-        val slash = path.lastIndexOf('/')
-        val fileName = path.substring(slash + 1)
-        val extension = fileName.substringAfterLast('.', "m3u8").takeIf { it.isNotBlank() } ?: "m3u8"
-        val archiveName = "archive-$start-$durationSeconds.$extension"
-        return "${uri.scheme}://$authority${path.substring(0, slash + 1)}$archiveName"
+        val directory = path.substring(0, path.lastIndexOf('/') + 1)
+        val archiveName = "index-$start-$durationSeconds.$extension"
+        val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+        return "${uri.scheme}://$authority$directory$archiveName$query"
     }
 
     private fun buildXtreamUrl(liveUrl: String, start: Long, durationSeconds: Long): String? {
@@ -152,7 +159,8 @@ internal object CatchupUrlBuilder {
         val path = parts.prefixSegments + listOf(
             "timeshift", parts.username, parts.password, durationMinutes.toString(), dateTime, parts.streamFile
         ) + parts.suffixSegments
-        return "${uri.scheme}://$authority/" + path.joinToString("/")
+        val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+        return "${uri.scheme}://$authority/" + path.joinToString("/") + query
     }
 
     private fun parseXtreamLiveUrl(url: String): XtreamLiveParts? {
