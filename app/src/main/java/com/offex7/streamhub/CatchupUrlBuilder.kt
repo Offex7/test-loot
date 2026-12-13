@@ -15,7 +15,8 @@ import java.util.Locale
 internal object CatchupUrlBuilder {
     private const val DEFAULT_WINDOW_SECONDS = 60L * 60L
     private const val MAX_WINDOW_SECONDS = 3L * 60L * 60L
-    private val tokenPattern = Regex("""\{([A-Za-z][A-Za-z0-9_]*)}""")
+    // Accept both standard M3U "${start}" and legacy "{start}" forms.
+    private val tokenPattern = Regex("""(?:\$\{|\{)([A-Za-z][A-Za-z0-9_]*)}""")
     private val xtreamDateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd:HH-mm", Locale.US)
 
     fun normalizeMode(value: String?): String? = when (value?.trim()?.lowercase(Locale.ROOT)) {
