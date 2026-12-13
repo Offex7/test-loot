@@ -158,6 +158,9 @@ class PlaylistRepository(
         var name: String? = null
         var logo: String? = null
         var epg: String? = null
+        var catchupSource: String? = null
+        var catchupDays = 0
+        var catchupMode: String? = null
 
         text.lineSequence().map { it.trim().removePrefix("\uFEFF") }.forEach { line ->
             when {
@@ -166,14 +169,29 @@ class PlaylistRepository(
                     name = attrRaw(line, "tvg-name")?.trim()?.takeIf { it.isNotBlank() } ?: fallbackName
                     logo = attr(line, "tvg-logo", baseUrl)
                     epg = attr(line, "epg-logo", baseUrl) ?: attr(line, "logo", baseUrl)
+                    catchupMode = attrRaw(line, "catchup")?.trim()?.lowercase()
+                        ?.takeIf { it == "append" || it == "default" }
+                    catchupSource = attrRaw(line, "catchup-source")?.trim()?.takeIf { it.isNotBlank() }
+                    catchupDays = attrRaw(line, "catchup-days")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                 }
                 !line.startsWith("#") && !line.startsWith(";") && name != null && line.isNotBlank() -> {
                     val streamUrl = resolveUrl(baseUrl, line)
                     if (streamUrl.startsWith("http://", true) || streamUrl.startsWith("https://", true)) {
-                        result += StreamItem(name!!, streamUrl, logo, epg)
+                        result += StreamItem(
+                            name = name!!,
+                            url = streamUrl,
+                            logoUrl = logo,
+                            epgLogoUrl = epg,
+                            catchupSource = catchupSource,
+                            catchupDays = catchupDays,
+                            catchupMode = catchupMode
+                        )
                         name = null
                         logo = null
                         epg = null
+                        catchupSource = null
+                        catchupDays = 0
+                        catchupMode = null
                     }
                 }
             }
@@ -207,7 +225,15 @@ class PlaylistRepository(
         appendLine("#EXTM3U")
         items.forEach {
             val logo = it.logoUrl?.let { value -> " tvg-logo=\"$value\"" }.orEmpty()
-            appendLine("#EXTINF:-1$logo,${it.name}")
+            val catchup = buildString {
+                it.catchupMode?.takeIf { value -> value.isNotBlank() }
+                    ?.let { value -> append(" catchup=\"$value\"") }
+                it.catchupSource?.takeIf { value -> value.isNotBlank() }
+                    ?.let { value -> append(" catchup-source=\"$value\"") }
+                it.catchupDays.takeIf { value -> value > 0 }
+                    ?.let { value -> append(" catchup-days=\"$value\"") }
+            }
+            appendLine("#EXTINF:-1$logo$catchup,${it.name}")
             appendLine(it.url)
         }
     }

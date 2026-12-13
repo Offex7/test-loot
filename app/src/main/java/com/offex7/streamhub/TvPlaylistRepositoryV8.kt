@@ -131,6 +131,12 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
                         ?.let { append(" group-title=\"" + escape(it) + "\"") }
                     item.logoUrl?.takeIf { it.isNotBlank() }
                         ?.let { append(" tvg-logo=\"" + escape(it) + "\"") }
+                    item.catchupMode?.takeIf { it.isNotBlank() }
+                        ?.let { append(" catchup=\"" + escape(it) + "\"") }
+                    item.catchupSource?.takeIf { it.isNotBlank() }
+                        ?.let { append(" catchup-source=\"" + escape(it) + "\"") }
+                    item.catchupDays.takeIf { it > 0 }
+                        ?.let { append(" catchup-days=\"" + it + "\"") }
                     append("," + item.name)
                     appendLine()
                     appendLine(item.url)
@@ -162,6 +168,9 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
         var currentLogo: String? = null
         var currentGroup: String? = null
         var currentTvgId: String? = null
+        var currentCatchupSource: String? = null
+        var currentCatchupDays = 0
+        var currentCatchupMode: String? = null
         var epgUrl: String? = null
 
         text.lineSequence().map { it.trim().removePrefix("\uFEFF") }.forEach { line ->
@@ -186,6 +195,12 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
                     currentTvgId = attr(line, "tvg-id")?.trim()?.takeIf { it.isNotBlank() }
                     currentLogo = attr(line, "tvg-logo")?.let { resolveUrl(baseUrl, it) }
                     currentGroup = attr(line, "group-title")?.trim()
+                    currentCatchupMode = attr(line, "catchup")?.trim()?.lowercase()
+                        ?.takeIf { it == "append" || it == "default" }
+                    currentCatchupSource = attr(line, "catchup-source")?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                    currentCatchupDays = attr(line, "catchup-days")?.toIntOrNull()
+                        ?.coerceAtLeast(0) ?: 0
                 }
 
                 line.startsWith("#EXTGRP", ignoreCase = true) -> {
@@ -202,13 +217,19 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
                             logoUrl = currentLogo,
                             epgLogoUrl = null,
                             groupTitle = currentGroup,
-                            tvgId = currentTvgId
+                            tvgId = currentTvgId,
+                            catchupSource = currentCatchupSource,
+                            catchupDays = currentCatchupDays,
+                            catchupMode = currentCatchupMode
                         )
                     }
                     currentName = null
                     currentLogo = null
                     currentGroup = null
                     currentTvgId = null
+                    currentCatchupSource = null
+                    currentCatchupDays = 0
+                    currentCatchupMode = null
                 }
             }
         }

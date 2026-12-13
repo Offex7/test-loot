@@ -8,7 +8,10 @@ data class StreamItem(
     val groupTitle: String? = null,
     val isOffline: Boolean = false,
     val sourceUrls: List<String> = emptyList(),
-    val tvgId: String? = null
+    val tvgId: String? = null,
+    val catchupSource: String? = null,
+    val catchupDays: Int = 0,
+    val catchupMode: String? = null
 ) { val key: String get() = url }
 
 data class PlaylistSource(val name: String, val url: String)
