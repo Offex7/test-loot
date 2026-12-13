@@ -1,54 +1,186 @@
 package com.offex7.streamhub
 
 import java.net.URI
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
- * Expands common IPTV catchup parameters.
- * {utc}/{start} are Unix seconds for the beginning; {lutc}/{end} for the end;
- * {duration} is the requested duration in seconds.
+ * Builds URLs for common IPTV catch-up conventions.
+ * Unix placeholders {utc}/{start} and {lutc}/{end} are epoch seconds;
+ * {duration} is seconds. Xtream Codes uses local date/time and minutes in its
+ * /timeshift/ URL, so it is generated separately.
  */
 internal object CatchupUrlBuilder {
     private const val DEFAULT_WINDOW_SECONDS = 60L * 60L
     private const val MAX_WINDOW_SECONDS = 3L * 60L * 60L
+    private val tokenPattern = Regex("""\{([A-Za-z][A-Za-z0-9_]*)}""")
+    private val xtreamDateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd:HH-mm", Locale.US)
+
+    fun normalizeMode(value: String?): String? = when (value?.trim()?.lowercase(Locale.ROOT)) {
+        "append" -> "append"
+        "default" -> "default"
+        "shift" -> "shift"
+        "flussonic", "fs" -> "flussonic"
+        "xc", "xtream", "xtream-codes", "xtream_codes" -> "xc"
+        else -> null
+    }
 
     fun build(channel: StreamItem, nowEpochSeconds: Long = System.currentTimeMillis() / 1000L): String? {
-        val source = channel.catchupSource?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val durationSeconds = if (channel.catchupDays > 0) MAX_WINDOW_SECONDS else DEFAULT_WINDOW_SECONDS
+        val mode = normalizeMode(channel.catchupMode)
+        val source = channel.catchupSource?.trim()?.takeIf { it.isNotEmpty() }
+        // catchup-days is archive retention; request a bounded segment, not the entire retention period.
+        val windowSeconds = if (channel.catchupDays > 0) MAX_WINDOW_SECONDS else DEFAULT_WINDOW_SECONDS
         val end = nowEpochSeconds.coerceAtLeast(1L)
-        val start = (end - durationSeconds).coerceAtLeast(1L)
-        val values = mapOf(
-            "utc" to start.toString(),
-            "start" to start.toString(),
-            "lutc" to end.toString(),
-            "end" to end.toString(),
-            "duration" to (end - start).toString()
-        )
-        val tokenPattern = Regex("""\{([A-Za-z][A-Za-z0-9_]*)}""")
-        val tokens = tokenPattern.findAll(source).toList()
-        if (tokens.isEmpty()) return null
-        if (tokens.any { it.groupValues[1].lowercase() !in values }) return null
+        val start = (end - windowSeconds).coerceAtLeast(1L)
+        val durationSeconds = (end - start).coerceAtLeast(1L)
+        val xtream = parseXtreamLiveUrl(channel.url)
+        val values = placeholderValues(start, end, durationSeconds, xtream)
+        val expandedSource = if (source == null) null else expand(source, values) ?: return null
 
-        val expanded = tokenPattern.replace(source) { match ->
-            values[match.groupValues[1].lowercase()].orEmpty()
+        val archiveUrl = when (mode) {
+            "shift" -> if (expandedSource != null) appendToLiveUrl(channel.url, expandedSource)
+                else appendQuery(channel.url, "utc=$start&lutc=$end")
+            "append" -> expandedSource?.let { appendToLiveUrl(channel.url, it) }
+            "flussonic" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
+                ?: buildFlussonicUrl(channel.url, start, durationSeconds)
+            "xc" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
+                ?: buildXtreamUrl(channel.url, start, durationSeconds)
+            "default" -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
+                ?: if (xtream != null) buildXtreamUrl(channel.url, start, durationSeconds) else null
+            null -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
+                ?: if (channel.catchupDays > 0 && xtream != null) buildXtreamUrl(channel.url, start, durationSeconds) else null
+            else -> expandedSource?.let { resolveAgainstLiveUrl(channel.url, it) }
         }
-        val url = when {
-            expanded.startsWith("?") || expanded.startsWith("&") -> {
-                val base = channel.url.substringBefore('#')
-                val separator = if (base.contains('?')) "&" else "?"
-                base + separator + expanded.trimStart('?', '&')
-            }
-            expanded.startsWith("//") -> {
-                val scheme = runCatching { URI(channel.url).scheme }.getOrNull() ?: "https"
-                "$scheme:$expanded"
-            }
-            Regex("""^[a-z][a-z0-9+.-]*://""", RegexOption.IGNORE_CASE).containsMatchIn(expanded) ->
-                expanded
-            else -> runCatching { URI(channel.url).resolve(expanded).toString() }.getOrNull()
-                ?: return null
-        }
-        return runCatching {
-            val parsed = URI(url)
-            url.takeIf { parsed.scheme.equals("http", true) || parsed.scheme.equals("https", true) }
-        }.getOrNull()
+        return archiveUrl?.takeIf(::isHttpUrl)
     }
+
+    private fun placeholderValues(
+        start: Long,
+        end: Long,
+        durationSeconds: Long,
+        xtream: XtreamLiveParts?
+    ): Map<String, String> {
+        val localStart = Instant.ofEpochSecond(start).atZone(ZoneId.systemDefault())
+        return buildMap {
+            put("utc", start.toString())
+            put("start", start.toString())
+            put("from", start.toString())
+            put("lutc", end.toString())
+            put("end", end.toString())
+            put("to", end.toString())
+            put("duration", durationSeconds.toString())
+            put("duration_seconds", durationSeconds.toString())
+            put("duration_minutes", (durationSeconds / 60L).coerceAtLeast(1L).toString())
+            put("utcnow", end.toString())
+            xtream?.let {
+                put("username", it.username)
+                put("password", it.password)
+                put("stream", it.streamFile.substringBeforeLast('.', it.streamFile))
+                put("stream_id", it.streamFile.substringBeforeLast('.', it.streamFile))
+                put("extension", it.streamFile.substringAfterLast('.', "ts"))
+            }
+            // Common Kodi-style date placeholders. Uppercase M is minutes; lowercase m is month.
+            put("Y", localStart.year.toString())
+            put("y", (localStart.year % 100).toString().padStart(2, '0'))
+            put("m", localStart.monthValue.toString().padStart(2, '0'))
+            put("d", localStart.dayOfMonth.toString().padStart(2, '0'))
+            put("H", localStart.hour.toString().padStart(2, '0'))
+            put("M", localStart.minute.toString().padStart(2, '0'))
+            put("S", localStart.second.toString().padStart(2, '0'))
+            put("yyyy", localStart.year.toString())
+            put("MM", localStart.monthValue.toString().padStart(2, '0'))
+            put("dd", localStart.dayOfMonth.toString().padStart(2, '0'))
+            put("HH", localStart.hour.toString().padStart(2, '0'))
+            put("mm", localStart.minute.toString().padStart(2, '0'))
+            put("ss", localStart.second.toString().padStart(2, '0'))
+        }
+    }
+
+    private fun expand(template: String, values: Map<String, String>): String? {
+        val tokens = tokenPattern.findAll(template).toList()
+        if (tokens.isEmpty()) return template
+        if (tokens.any { tokenValue(it.groupValues[1], values) == null }) return null
+        return tokenPattern.replace(template) { tokenValue(it.groupValues[1], values).orEmpty() }
+    }
+
+    private fun tokenValue(name: String, values: Map<String, String>): String? =
+        values[name] ?: values[name.lowercase(Locale.ROOT)]
+
+    private fun appendToLiveUrl(liveUrl: String, suffix: String): String? {
+        if (isAbsoluteHttpUrl(suffix)) return suffix
+        if (suffix.startsWith("?") || suffix.startsWith("&")) {
+            return appendQuery(liveUrl, suffix.trimStart('?', '&'))
+        }
+        if (suffix.contains('=') && !suffix.contains('/')) return appendQuery(liveUrl, suffix)
+        return resolveAgainstLiveUrl(liveUrl, suffix)
+    }
+
+    private fun appendQuery(liveUrl: String, query: String): String {
+        val base = liveUrl.substringBefore('#')
+        val separator = if (base.contains('?')) "&" else "?"
+        return base + separator + query.trimStart('?', '&')
+    }
+
+    private fun resolveAgainstLiveUrl(liveUrl: String, candidate: String): String? {
+        if (isAbsoluteHttpUrl(candidate)) return candidate
+        if (candidate.startsWith("//")) {
+            val scheme = runCatching { URI(liveUrl).scheme }.getOrNull() ?: return null
+            return "$scheme:$candidate"
+        }
+        return runCatching { URI(liveUrl).resolve(candidate).toString() }.getOrNull()
+    }
+
+    private fun buildFlussonicUrl(liveUrl: String, start: Long, durationSeconds: Long): String? {
+        val uri = runCatching { URI(liveUrl) }.getOrNull() ?: return null
+        val authority = uri.rawAuthority ?: return null
+        val path = uri.rawPath.orEmpty()
+        val slash = path.lastIndexOf('/')
+        val fileName = path.substring(slash + 1)
+        val extension = fileName.substringAfterLast('.', "m3u8").takeIf { it.isNotBlank() } ?: "m3u8"
+        val archiveName = "archive-$start-$durationSeconds.$extension"
+        return "${uri.scheme}://$authority${path.substring(0, slash + 1)}$archiveName"
+    }
+
+    private fun buildXtreamUrl(liveUrl: String, start: Long, durationSeconds: Long): String? {
+        val uri = runCatching { URI(liveUrl) }.getOrNull() ?: return null
+        val authority = uri.rawAuthority ?: return null
+        val parts = parseXtreamLiveUrl(liveUrl) ?: return null
+        val dateTime = xtreamDateFormatter.format(Instant.ofEpochSecond(start).atZone(ZoneId.systemDefault()))
+        val durationMinutes = (durationSeconds / 60L).coerceAtLeast(1L)
+        val path = parts.prefixSegments + listOf(
+            "timeshift", parts.username, parts.password, durationMinutes.toString(), dateTime, parts.streamFile
+        ) + parts.suffixSegments
+        return "${uri.scheme}://$authority/" + path.joinToString("/")
+    }
+
+    private fun parseXtreamLiveUrl(url: String): XtreamLiveParts? {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        val segments = uri.rawPath.orEmpty().split('/').filter { it.isNotBlank() }
+        val liveIndex = segments.indexOfLast { it.equals("live", ignoreCase = true) }
+        if (liveIndex < 0 || liveIndex + 3 >= segments.size) return null
+        return XtreamLiveParts(
+            prefixSegments = segments.take(liveIndex),
+            username = segments[liveIndex + 1],
+            password = segments[liveIndex + 2],
+            streamFile = segments[liveIndex + 3],
+            suffixSegments = segments.drop(liveIndex + 4)
+        )
+    }
+
+    private fun isAbsoluteHttpUrl(value: String): Boolean = runCatching {
+        val uri = URI(value)
+        uri.isAbsolute && (uri.scheme.equals("http", true) || uri.scheme.equals("https", true))
+    }.getOrDefault(false)
+
+    private fun isHttpUrl(value: String): Boolean = isAbsoluteHttpUrl(value)
+
+    private data class XtreamLiveParts(
+        val prefixSegments: List<String>,
+        val username: String,
+        val password: String,
+        val streamFile: String,
+        val suffixSegments: List<String>
+    )
 }

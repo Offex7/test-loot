@@ -938,7 +938,7 @@ private fun App(
                 } else {
                     val remaining = (10_000L - (android.os.SystemClock.elapsedRealtime() - startedAt)).coerceAtLeast(0L)
                     if (remaining > 0L) delay(remaining)
-                    remoteConnectionMessage = "Телевизоры не обнаружены. Проверьте, что вы в одной Wi-Fi сети, или возможно на ТВ старый протокол подключения"
+                    remoteConnectionMessage = "Телевизор не найден. Проверьте, что вы в одной Wi-Fi сети, или возможно телевизор использует старый протокол подключения"
                     LogExporter.log("Remote auto-search timed out: no compatible TV found")
                 }
                 refreshRemoteDevices()
@@ -2073,7 +2073,7 @@ private fun App(
                             Modifier.weight(1f),
                             fontSize = 13.sp,
                             color = Color.White,
-                            maxLines = 3
+                            maxLines = 4
                         )
                         IconButton(
                             onClick = {
@@ -2762,29 +2762,35 @@ private fun Radio(
         timerNowMs = System.currentTimeMillis()
     }
 
+    // RadioPlaybackService is the single writer for the persistent timer.
+    // Compose snapshots its state and uses the MediaController's real isPlaying flag.
     LaunchedEffect(connected, playing, index, timerTargetKey, timerAwaitingAudioStart) {
         if (!connected) return@LaunchedEffect
         val stationKey = RADIO_STATIONS.getOrNull(index)?.key
         if (playing && stationKey != null && (timerTargetKey == null || timerTargetKey == stationKey)) {
-            val now = System.currentTimeMillis()
-            val state = timerStore.state()
-            if (state.startedAtMs > 0L) {
-                timerElapsedMs = state.elapsedMs
-                timerStartedAtMs = state.startedAtMs
-                timerNowMs = now
-            } else {
-                val resumed = timerStore.resume(now)
-                timerElapsedMs = resumed.elapsedMs
-                timerStartedAtMs = resumed.startedAtMs
-                timerNowMs = now
+            // Allow the service's onIsPlayingChanged(true) DataStore write to complete.
+            var state = timerStore.state()
+            var attempts = 0
+            while (state.startedAtMs <= 0L && attempts < 5) {
+                delay(40L)
+                state = timerStore.state()
+                attempts++
             }
+            val now = System.currentTimeMillis()
+            timerElapsedMs = state.elapsedMs
+            timerStartedAtMs = state.startedAtMs.takeIf { it > 0L } ?: now
+            timerNowMs = now
             timerTargetKey = null
             timerAwaitingAudioStart = false
         } else if (!playing && timerStartedAtMs > 0L && !timerAwaitingAudioStart) {
             val now = System.currentTimeMillis()
-            val paused = timerStore.pause(now)
-            timerElapsedMs = paused.elapsedMs
-            timerStartedAtMs = paused.startedAtMs
+            val state = timerStore.state()
+            val currentSegmentMs = if (state.startedAtMs > 0L) {
+                (now - state.startedAtMs).coerceAtLeast(0L)
+            } else 0L
+            // Freeze at the pause edge; the service persists this segment independently.
+            timerElapsedMs = state.elapsedMs + currentSegmentMs
+            timerStartedAtMs = 0L
             timerNowMs = now
         }
     }
@@ -2823,9 +2829,12 @@ private fun Radio(
     LaunchedEffect(error) {
         if (error != null && index >= 0) {
             val now = System.currentTimeMillis()
-            val state = timerStore.pause(now)
-            timerElapsedMs = state.elapsedMs
-            timerStartedAtMs = state.startedAtMs
+            val state = timerStore.state()
+            val currentSegmentMs = if (state.startedAtMs > 0L) {
+                (now - state.startedAtMs).coerceAtLeast(0L)
+            } else 0L
+            timerElapsedMs = state.elapsedMs + currentSegmentMs
+            timerStartedAtMs = 0L
             timerNowMs = now
             RADIO_STATIONS.getOrNull(index)?.let { availability = availability + (it.url to AvailabilityStatus.OFFLINE) }
             notify(error ?: "Поток недоступен")
@@ -2930,6 +2939,8 @@ private fun Radio(
         }
     }
 
+    // Completed play segments are accumulated in timerElapsedMs; only the active
+    // MediaController isPlaying segment contributes (now - startTimestamp).
     val displayedTimerMs = (
         timerElapsedMs +
             if (playing && timerStartedAtMs > 0L) {
@@ -3039,8 +3050,8 @@ private fun Radio(
                                 station.url == item.url || station.name.equals(item.name, ignoreCase = true)
                             }
                             if (i >= 0) {
-                                val now = System.currentTimeMillis()
-                                updateTimerState(timerStore.resume(now), now)
+                                timerTargetKey = RADIO_STATIONS[i].key
+                                timerAwaitingAudioStart = false
                                 player.play(i)
                                 saveLast(RADIO_STATIONS[i])
                             } else {
@@ -3074,9 +3085,6 @@ private fun Radio(
                                         if (active) {
                                             toggleActiveStation(i, station)
                                         } else {
-                                            if (index >= 0 && player.isPlaying.value) {
-                                                timerStore.pause(System.currentTimeMillis())
-                                            }
                                             playNewStation(i, station)
                                         }
                                     }

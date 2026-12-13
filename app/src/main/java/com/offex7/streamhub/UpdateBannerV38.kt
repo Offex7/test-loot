@@ -68,7 +68,9 @@ fun UpdateBannerV38(
                 ) {
                     Text("Доступно обновление", color = Color.White, fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold)
                     Text("v" + update.versionName, color = Color(0xFF81C784), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold)
-                    Text(update.changelog, color = Color.LightGray, fontSize = 12.sp, lineHeight = 17.sp, overflow = TextOverflow.Clip)
+                    update.changelog.trim().takeIf { it.isNotEmpty() }?.let { changelog ->
+                        Text(changelog, color = Color.LightGray, fontSize = 12.sp, lineHeight = 17.sp, overflow = TextOverflow.Clip)
+                    }
                     (totalBytes ?: update.fileSizeBytes)?.let { bytes ->
                         Text("Размер файла: " + formatMegabytes(bytes) + " МБ", color = Color.LightGray, fontSize = 11.sp)
                     }

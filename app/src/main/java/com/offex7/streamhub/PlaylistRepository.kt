@@ -169,8 +169,7 @@ class PlaylistRepository(
                     name = attrRaw(line, "tvg-name")?.trim()?.takeIf { it.isNotBlank() } ?: fallbackName
                     logo = attr(line, "tvg-logo", baseUrl)
                     epg = attr(line, "epg-logo", baseUrl) ?: attr(line, "logo", baseUrl)
-                    catchupMode = attrRaw(line, "catchup")?.trim()?.lowercase()
-                        ?.takeIf { it == "append" || it == "default" }
+                    catchupMode = CatchupUrlBuilder.normalizeMode(attrRaw(line, "catchup"))
                     catchupSource = attrRaw(line, "catchup-source")?.trim()?.takeIf { it.isNotBlank() }
                     catchupDays = attrRaw(line, "catchup-days")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                 }

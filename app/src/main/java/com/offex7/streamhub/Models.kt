@@ -89,8 +89,8 @@ const val RADIO_LOGO_FALLBACK_URL = "https://avatars.mds.yandex.net/i?id=0a9808b
 
 val TV_SOURCES = listOf(
     PlaylistSource("Источник 1 — default", "https://m3u.su/dzmo"),
-    PlaylistSource("Источник 2 - rezerv2", "https://m3u.su/tru"),
-    PlaylistSource("Источник 3 - rezerv1", "https://raw.githubusercontent.com/CrocoUser/zabava-project/refs/heads/main/zabava-ef.m3u"),
+    PlaylistSource("Источник 2 - rezerv1", "https://m3u.su/tru"),
+    PlaylistSource("Источник 3 - rezerv2", "https://raw.githubusercontent.com/CrocoUser/zabava-project/refs/heads/main/zabava-ef.m3u"),
     PlaylistSource("Источник 4 - WORLD", "https://romaxa55.github.io/world_ip_tv/output/index.m3u"),
     PlaylistSource("Источник 5 - MOBILE", "https://m3u.su/dzm2")
 )

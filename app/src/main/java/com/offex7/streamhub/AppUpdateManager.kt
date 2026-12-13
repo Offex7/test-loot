@@ -114,7 +114,11 @@ object AppUpdateManager {
                     }
                 }
                 require(!downloadUrl.isNullOrBlank()) { "APK asset for version " + version + " not found" }
-                AppUpdateInfo(version, json.optString("body").trim().ifBlank { "Доступна новая версия." }, downloadUrl!!)
+                val changelog = json.optString("body").lineSequence()
+                    .filterNot { it.trim().equals("Доступна новая версия.", ignoreCase = true) }
+                    .joinToString("\n")
+                    .trim()
+                AppUpdateInfo(version, changelog, downloadUrl!!)
             }
         }
     }

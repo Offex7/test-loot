@@ -195,8 +195,7 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
                     currentTvgId = attr(line, "tvg-id")?.trim()?.takeIf { it.isNotBlank() }
                     currentLogo = attr(line, "tvg-logo")?.let { resolveUrl(baseUrl, it) }
                     currentGroup = attr(line, "group-title")?.trim()
-                    currentCatchupMode = attr(line, "catchup")?.trim()?.lowercase()
-                        ?.takeIf { it == "append" || it == "default" }
+                    currentCatchupMode = CatchupUrlBuilder.normalizeMode(attr(line, "catchup"))
                     currentCatchupSource = attr(line, "catchup-source")?.trim()
                         ?.takeIf { it.isNotBlank() }
                     currentCatchupDays = attr(line, "catchup-days")?.toIntOrNull()
