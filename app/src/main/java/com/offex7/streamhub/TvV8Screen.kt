@@ -674,7 +674,6 @@ fun TvV8Screen(
                     }
                     val result = player.playWithFallback(
                         playbackUrls,
-                        attemptTimeoutMs = 25_000L,
                         suppressRecovery = fastSwitch,
                         catchupUrl = archiveUrl
                     )
