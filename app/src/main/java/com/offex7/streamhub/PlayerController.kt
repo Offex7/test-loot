@@ -158,7 +158,7 @@ class PlayerController(context: Context) {
     private fun createPlayer(weakNetwork: Boolean): ExoPlayer {
         val minBufferMs = if (weakNetwork) 15_000 else 6_000
         val maxBufferMs = if (weakNetwork) WEAK_NETWORK_BUFFER_MAX_MS else BUFFER_MAX_MS
-        val bufferForPlaybackMs = 2_500
+        val bufferForPlaybackMs = if (weakNetwork) 2_500 else 2_000
         val bufferAfterRebufferMs = if (weakNetwork) WEAK_NETWORK_BUFFER_MAX_MS else 5_000
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufferMs, maxBufferMs, bufferForPlaybackMs, bufferAfterRebufferMs)
