@@ -187,7 +187,7 @@ jobs:
               "reset_confirmation": "ВОССТАНОВИТЬ ПО УМОЛЧАНИЮ" in main and "Восстановить настройки по умолчанию?" in main and 'Text("Да", color = Red)' in main and 'Text("Нет")' in main,
               "update_banner_bottom": main.rindex("ОБНОВИТЬ ПРИЛОЖЕНИЕ") > main.rindex("ОТКАЗ ОТ ОТВЕТСТВЕННОСТИ"),
               "app_shortcuts": "android.app.shortcuts" in manifest and "open_radio" in shortcuts and "open_tv" in shortcuts and "open_remote" in shortcuts and 'android:value="REMOTE"' in shortcuts and 'android:name="action" android:value="OPEN_REMOTE"' in shortcuts and "widget_section" in shortcuts,
-              "TV_timers_2s_25s": "WEAK_NETWORK_NOTICE_MS = 2_000L" in player and "BUFFER_TIMEOUT_MS = 25_000L" in player and "Буферизация не завершилась за 25 секунд" in player,
+              "TV_timers_2s_25s": "WEAK_NETWORK_NOTICE_MS = 2_000L" in player and "BUFFER_TIMEOUT_MS = 25_000L" in player and "WEAK_NETWORK_BUFFER_TIMEOUT_MS = 59_000L" in player and "else if (weakNetworkBufferProfile) WEAK_NETWORK_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS" in player and "if (weakNetworkBufferProfile) 59 else 25" in player,
               "v5_2_ABR_and_ping_recovery": "DefaultTrackSelector" in player and "setAllowVideoMixedMimeTypeAdaptiveness(true)" in player and "POST_PLAY_BUFFER_TIMEOUT_MS = 60_000L" in player and "forceRefresh = true" in tv,
               "v5_2_remote_keyboard_text": "Нет подключения к телевизору." in Path("app/src/main/java/com/offex7/streamhub/RemoteControlRuntime.kt").read_text(encoding="utf-8"),
               "v5_2_holidays": Path("app/src/main/assets/holidays.json").is_file() and "HolidayNotificationReceiver" in manifest and "holidayNotificationsEnabledFlow()" in storage,
