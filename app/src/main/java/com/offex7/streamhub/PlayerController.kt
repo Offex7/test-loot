@@ -36,6 +36,7 @@ class PlayerController(context: Context) {
 
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
+    private val playerReleaseHandler = Handler(Looper.getMainLooper())
     private val connectivityManager =
         appContext.getSystemService(ConnectivityManager::class.java)
     private var weakNetworkBufferProfile = hasLowBandwidthNetwork()
@@ -344,7 +345,7 @@ class PlayerController(context: Context) {
                 _error.value = if (_hasPlayedOnce.value) {
                     "После запуска трансляция не восстановилась за 60 секунд."
                 } else {
-                    "Буферизация не завершилась за 25 секунд. Переключите канал."
+                    "Буферизация не завершилась за ${if (weakNetworkBufferProfile) 59 else 25} секунд. Переключите канал."
                 }
                 stopBuffering()
                 runCatching {
@@ -352,7 +353,7 @@ class PlayerController(context: Context) {
                     player.stop()
                     player.clearMediaItems()
                 }
-                LogExporter.log("TV buffering timeout after 25s")
+                LogExporter.log("TV buffering timeout after " + (if (weakNetworkBufferProfile) 59 else 25) + "s")
             }
         }, if (_hasPlayedOnce.value) POST_PLAY_BUFFER_TIMEOUT_MS
             else if (weakNetworkBufferProfile) WEAK_NETWORK_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
@@ -470,7 +471,7 @@ class PlayerController(context: Context) {
         runCatching { previousPlayer.pause() }
         currentPlayer = replacement
         _playerInstance.value = replacement
-        handler.postDelayed({ runCatching { previousPlayer.release() } }, 250L)
+        playerReleaseHandler.postDelayed({ runCatching { previousPlayer.release() } }, 250L)
         LogExporter.log("TV LoadControl profile updated for next channel: weakNetwork=$weak")
     }
 
@@ -506,7 +507,7 @@ class PlayerController(context: Context) {
         resumeAfterInterruption = false
         cancelFadeOut(restore = false)
         _error.value = null
-        _weakNetwork.value = false
+        _weakNetwork.value = weakNetworkBufferProfile
         _waitingForNetwork.value = false
         stopBuffering()
         runCatching {
