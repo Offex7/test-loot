@@ -24,9 +24,12 @@ import kotlinx.coroutines.flow.asStateFlow
 class PlayerController(context: Context) {
     private companion object {
         const val BUFFER_TARGET_MS = 6_000L
+        const val WEAK_NETWORK_BUFFER_TARGET_MS = 59_000L
         const val BUFFER_MAX_MS = 25_000
+        const val WEAK_NETWORK_BUFFER_MAX_MS = 59_000
         const val BUFFER_TIMEOUT_MS = 25_000L
         const val BUFFER_STALL_TIMEOUT_MS = 25_000L
+        const val WEAK_NETWORK_BUFFER_TIMEOUT_MS = 59_000L
         const val POST_PLAY_BUFFER_TIMEOUT_MS = 60_000L
         const val WEAK_NETWORK_NOTICE_MS = 2_000L
     }
@@ -35,6 +38,7 @@ class PlayerController(context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val connectivityManager =
         appContext.getSystemService(ConnectivityManager::class.java)
+    private var weakNetworkBufferProfile = hasLowBandwidthNetwork()
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
@@ -52,8 +56,11 @@ class PlayerController(context: Context) {
     private val _waitingForNetwork = MutableStateFlow(false)
     val waitingForNetwork: StateFlow<Boolean> = _waitingForNetwork.asStateFlow()
 
-    private val _weakNetwork = MutableStateFlow(false)
+    private val _weakNetwork = MutableStateFlow(weakNetworkBufferProfile)
     val weakNetwork: StateFlow<Boolean> = _weakNetwork.asStateFlow()
+
+    private val _isUserPaused = MutableStateFlow(false)
+    val isUserPaused: StateFlow<Boolean> = _isUserPaused.asStateFlow()
 
     private val _buffering = MutableStateFlow(false)
     val buffering: StateFlow<Boolean> = _buffering.asStateFlow()
@@ -76,7 +83,7 @@ class PlayerController(context: Context) {
     private val _adaptiveBufferLevel = MutableStateFlow(0)
     val adaptiveBufferLevel: StateFlow<Int> = _adaptiveBufferLevel.asStateFlow()
 
-    private val initialPlayer = createPlayer()
+    private val initialPlayer = createPlayer(weakNetworkBufferProfile)
     private var currentPlayer: ExoPlayer = initialPlayer
     private val _playerInstance = MutableStateFlow(initialPlayer)
     val playerInstance: StateFlow<ExoPlayer> = _playerInstance.asStateFlow()
@@ -135,15 +142,25 @@ class PlayerController(context: Context) {
                 }
             }
         }
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            if (network == connectivityManager.activeNetwork) {
+                _weakNetwork.value = isWeakNetwork(networkCapabilities)
+            }
+        }
     }
 
     init {
         runCatching { connectivityManager.registerDefaultNetworkCallback(networkCallback) }
     }
 
-    private fun createPlayer(): ExoPlayer {
+    private fun createPlayer(weakNetwork: Boolean): ExoPlayer {
+        val minBufferMs = if (weakNetwork) 15_000 else 6_000
+        val maxBufferMs = if (weakNetwork) WEAK_NETWORK_BUFFER_MAX_MS else BUFFER_MAX_MS
+        val bufferForPlaybackMs = 2_500
+        val bufferAfterRebufferMs = if (weakNetwork) WEAK_NETWORK_BUFFER_MAX_MS else 5_000
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(6_000, BUFFER_MAX_MS, 2_000, 5_000)
+            .setBufferDurationsMs(minBufferMs, maxBufferMs, bufferForPlaybackMs, bufferAfterRebufferMs)
             .setBackBuffer(0, false)
             .build()
 
@@ -320,7 +337,8 @@ class PlayerController(context: Context) {
                 player === currentPlayer &&
                 player.playbackState == Player.STATE_BUFFERING &&
                 android.os.SystemClock.elapsedRealtime() - bufferingStartedAt >=
-                    (if (_hasPlayedOnce.value) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
+                    (if (_hasPlayedOnce.value) POST_PLAY_BUFFER_TIMEOUT_MS
+                    else if (weakNetworkBufferProfile) WEAK_NETWORK_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
             ) {
                 resumeAfterInterruption = false
                 _error.value = if (_hasPlayedOnce.value) {
@@ -336,7 +354,8 @@ class PlayerController(context: Context) {
                 }
                 LogExporter.log("TV buffering timeout after 25s")
             }
-        }, if (_hasPlayedOnce.value) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
+        }, if (_hasPlayedOnce.value) POST_PLAY_BUFFER_TIMEOUT_MS
+            else if (weakNetworkBufferProfile) WEAK_NETWORK_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS)
         updateBufferProgress(player, generation)
     }
 
@@ -357,11 +376,13 @@ class PlayerController(context: Context) {
                     lastBufferProgressAt = now
                 }
                 val bufferedMs = (bufferedPosition - player.currentPosition).coerceAtLeast(0L)
-                val percent = ((bufferedMs.toDouble() / BUFFER_TARGET_MS) * 100.0)
+                val targetBufferMs = if (weakNetworkBufferProfile) WEAK_NETWORK_BUFFER_TARGET_MS else BUFFER_TARGET_MS
+                val percent = ((bufferedMs.toDouble() / targetBufferMs) * 100.0)
                     .toInt()
                     .coerceIn(0, 99)
                 _bufferPercent.value = percent
-                val stallTimeoutMs = if (_hasPlayedOnce.value) POST_PLAY_BUFFER_TIMEOUT_MS else BUFFER_STALL_TIMEOUT_MS
+                val stallTimeoutMs = if (_hasPlayedOnce.value) POST_PLAY_BUFFER_TIMEOUT_MS
+                    else if (weakNetworkBufferProfile) WEAK_NETWORK_BUFFER_TIMEOUT_MS else BUFFER_STALL_TIMEOUT_MS
                 if (now - lastBufferProgressAt >= stallTimeoutMs) {
                     resumeAfterInterruption = false
                     _error.value = if (_hasPlayedOnce.value) {
@@ -422,13 +443,36 @@ class PlayerController(context: Context) {
             } == true
         }
 
-    private fun hasLowBandwidthNetwork(): Boolean =
-        connectivityManager.allNetworks.any { network ->
-            connectivityManager.getNetworkCapabilities(network)?.let { capabilities ->
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                    capabilities.linkDownstreamBandwidthKbps in 1..1200
-            } == true
-        }
+    private fun hasLowBandwidthNetwork(): Boolean {
+        val active = connectivityManager.activeNetwork ?: return false
+        val capabilities = connectivityManager.getNetworkCapabilities(active) ?: return false
+        return isWeakNetwork(capabilities)
+    }
+
+    private fun isWeakNetwork(capabilities: NetworkCapabilities): Boolean {
+        if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+        val downstreamKbps = capabilities.linkDownstreamBandwidthKbps
+        val slowCellular = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && downstreamKbps in 1..10_000
+        val lowMeasuredSpeed = downstreamKbps in 1..1_200
+        return slowCellular || lowMeasuredSpeed
+    }
+
+    /** Change LoadControl only between channels, not during active playback. */
+    private fun refreshBufferProfileForNextPlayback() {
+        if (released) return
+        val weak = hasLowBandwidthNetwork()
+        _weakNetwork.value = weak
+        if (weak == weakNetworkBufferProfile) return
+        val previousPlayer = currentPlayer
+        weakNetworkBufferProfile = weak
+        val replacement = createPlayer(weak)
+        replacement.volume = previousPlayer.volume
+        runCatching { previousPlayer.pause() }
+        currentPlayer = replacement
+        _playerInstance.value = replacement
+        handler.postDelayed({ runCatching { previousPlayer.release() } }, 250L)
+        LogExporter.log("TV LoadControl profile updated for next channel: weakNetwork=$weak")
+    }
 
     fun resetWeakNetworkSession() {
         bufferingGeneration++
@@ -448,6 +492,8 @@ class PlayerController(context: Context) {
 
     fun play(url: String) {
         if (released || url.isBlank()) return
+        refreshBufferProfileForNextPlayback()
+        _isUserPaused.value = false
         _isLoading.value = true
         _hasPlayedOnce.value = false
         playbackGeneration++
@@ -475,11 +521,15 @@ class PlayerController(context: Context) {
 
     suspend fun playWithFallback(
         urls: List<String>,
-        attemptTimeoutMs: Long = BUFFER_TIMEOUT_MS,
+        attemptTimeoutMs: Long = 0L,
         suppressRecovery: Boolean = false,
         catchupUrl: String? = null
     ): Int {
         if (released) return -1
+        refreshBufferProfileForNextPlayback()
+        _isUserPaused.value = false
+        val effectiveAttemptTimeoutMs = attemptTimeoutMs.takeIf { it > 0L }
+            ?: if (weakNetworkBufferProfile) WEAK_NETWORK_BUFFER_TIMEOUT_MS else BUFFER_TIMEOUT_MS
         val candidates = urls.filter { it.isNotBlank() }.distinct()
         if (candidates.isEmpty()) {
             suppressBufferRecovery = false
@@ -516,9 +566,9 @@ class PlayerController(context: Context) {
                 if (!started) continue
 
                 val timeoutMs = if (url == catchupUrl) {
-                    minOf(attemptTimeoutMs, 12_000L).coerceAtLeast(300L)
+                    minOf(effectiveAttemptTimeoutMs, 12_000L).coerceAtLeast(300L)
                 } else {
-                    attemptTimeoutMs.coerceAtLeast(300L)
+                    effectiveAttemptTimeoutMs.coerceAtLeast(300L)
                 }
                 val attemptStartedAt = android.os.SystemClock.elapsedRealtime()
                 var readyWithoutPlaybackAt = 0L
@@ -586,10 +636,12 @@ class PlayerController(context: Context) {
         if (currentPlayer.isPlaying || currentPlayer.playWhenReady) {
             _isLoading.value = false
             userPaused = true
+            _isUserPaused.value = true
             resumeAfterInterruption = false
             currentPlayer.pause()
         } else {
             userPaused = false
+            _isUserPaused.value = false
             userStopped = false
             resumeAfterInterruption = false
             _error.value = null
@@ -610,6 +662,7 @@ class PlayerController(context: Context) {
         reconnectAttempts = 0
         internalRetryEnabled = true
         userPaused = false
+        _isUserPaused.value = false
         userStopped = true
         resumeAfterInterruption = false
         cancelFadeOut(restore = false)
@@ -632,6 +685,7 @@ class PlayerController(context: Context) {
         if (!released) {
             _isLoading.value = false
             userPaused = true
+            _isUserPaused.value = true
             resumeAfterInterruption = false
             currentPlayer.pause()
         }

@@ -17,6 +17,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -36,6 +37,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -73,6 +75,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -100,6 +103,8 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -244,6 +249,10 @@ fun TvV8Screen(
     val list = rememberLazyListState()
     val network by rememberTvV9Network()
     var hiddenChannels by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptySet<String>()) }
+    var hiddenGroups by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptySet<String>()) }
+    var selectedGroupsBySource by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptyMap<String, String>()) }
+    var groupVisibilityDialogVisible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var groupDialogActivityToken by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     val error by player.error.collectAsStateWithLifecycle()
     val waiting by player.waitingForNetwork.collectAsStateWithLifecycle()
     val isPlaying by player.isPlaying.collectAsStateWithLifecycle()
@@ -368,9 +377,11 @@ fun TvV8Screen(
 
     LaunchedEffect(sourceKey, sourceReady) {
         if (!sourceReady) return@LaunchedEffect
+        hiddenGroups = emptySet()
         favorites = store.favorites(Section.TV, sourceKey)
         favoriteTimes = store.favoriteAddedAt(Section.TV, sourceKey)
         hiddenChannels = store.hiddenChannels(sourceKey)
+        hiddenGroups = store.hiddenTvGroups(sourceKey)
         savedZooms = store.channelZooms()
         reload()
     }
@@ -913,9 +924,23 @@ fun TvV8Screen(
         keyboardController?.hide()
     }
 
-    val ordered = remember(channels, hiddenChannels, favorites, favoriteTimes) {
+    val allGroupNames = remember(channels) {
+        channels.mapNotNull { it.groupTitle?.trim()?.takeIf { group -> group.isNotBlank() } }.distinct()
+    }
+    val visibleGroupNames = remember(allGroupNames, hiddenGroups) {
+        allGroupNames.filterNot { it in hiddenGroups }
+    }
+    val requestedGroup = selectedGroupsBySource[sourceKey] ?: "Все"
+    val activeGroup = requestedGroup.takeIf { it == "Все" || it in visibleGroupNames } ?: "Все"
+
+    val ordered = remember(channels, hiddenChannels, hiddenGroups, favorites, favoriteTimes, activeGroup) {
         channels
-            .filterNot { hiddenChannels.contains(it.key) }
+            .filter { channel ->
+                val group = channel.groupTitle?.trim()?.takeIf { it.isNotBlank() }
+                !hiddenChannels.contains(channel.key) &&
+                    (group == null || group !in hiddenGroups) &&
+                    (activeGroup == "Все" || group == activeGroup)
+            }
             .sortedWith(
                 compareByDescending<StreamItem> { favorites.contains(it.key) }
                     .thenByDescending { favoriteTimes[it.key] ?: 0L }
@@ -1111,6 +1136,21 @@ fun TvV8Screen(
             onSettings = settings
         )
 
+        if (allGroupNames.isNotEmpty()) {
+            TvV9GroupCarousel(
+                groups = visibleGroupNames,
+                selectedGroup = activeGroup,
+                onSelectGroup = { group ->
+                    selectedGroupsBySource = selectedGroupsBySource + (sourceKey to group)
+                    scope.launch { runCatching { list.animateScrollToItem(0) } }
+                },
+                onManageGroups = {
+                    groupVisibilityDialogVisible = true
+                    groupDialogActivityToken++
+                }
+            )
+        }
+
         if (searchOpen && query.isBlank()) {
             SearchHistoryPanel(
                 history = searchHistory,
@@ -1229,6 +1269,29 @@ fun TvV8Screen(
                 )
             }
         }
+    }
+
+    BackHandler(enabled = groupVisibilityDialogVisible) {
+        groupVisibilityDialogVisible = false
+    }
+
+    if (groupVisibilityDialogVisible) {
+        TvV9GroupVisibilityDialog(
+            groups = allGroupNames,
+            hiddenGroups = hiddenGroups,
+            activityToken = groupDialogActivityToken,
+            onUserActivity = { groupDialogActivityToken++ },
+            onToggleVisibility = { group, makeVisible ->
+                scope.launch {
+                    store.setTvGroupHidden(group, hidden = !makeVisible, playlistId = sourceKey)
+                    hiddenGroups = store.hiddenTvGroups(sourceKey)
+                    if (!makeVisible && selectedGroupsBySource[sourceKey] == group) {
+                        selectedGroupsBySource = selectedGroupsBySource + (sourceKey to "Все")
+                    }
+                }
+            },
+            onDismiss = { groupVisibilityDialogVisible = false }
+        )
     }
 
     if (voiceSearchActive || voiceSearchPopupExit) {
@@ -1660,6 +1723,194 @@ private fun TvProgramDialog(
                         onClick = { visible = false },
                         modifier = Modifier.align(Alignment.End).height(48.dp)
                     ) {
+                        Text("ЗАКРЫТЬ", color = TvV9Red, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun TvV9GroupCarousel(
+    groups: List<String>,
+    selectedGroup: String,
+    onSelectGroup: (String) -> Unit,
+    onManageGroups: () -> Unit
+) {
+    val listState = rememberLazyListState()
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().background(TvV9Bg).padding(vertical = 5.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        item(key = "tv-group-all") {
+            TvV9GroupChip("Все", selectedGroup == "Все") { onSelectGroup("Все") }
+        }
+        items(groups, key = { "tv-group-$it" }) { group ->
+            TvV9GroupChip(group, selectedGroup == group) { onSelectGroup(group) }
+        }
+        item(key = "tv-group-manage") {
+            var focused by remember { mutableStateOf(false) }
+            IconButton(
+                onClick = onManageGroups,
+                modifier = Modifier.size(42.dp)
+                    .onFocusChanged { focused = it.isFocused }
+                    .border(if (focused) 2.dp else 1.dp, if (focused) TvV9Red else TvV9PanelAlt, CircleShape)
+                    .background(TvV9Panel, CircleShape)
+            ) {
+                Icon(Icons.Default.AttachFile, contentDescription = "Управление группами", tint = TvV9Red)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvV9GroupChip(title: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val containerColor by animateColorAsState(
+        if (selected) TvV9Red else TvV9Panel,
+        animationSpec = tween(180),
+        label = "tv-group-chip-color"
+    )
+    val contentColor by animateColorAsState(
+        if (selected) Color.White else Color(0xFFE0E0E0),
+        animationSpec = tween(180),
+        label = "tv-group-chip-content"
+    )
+    Card(
+        onClick = onClick,
+        modifier = Modifier.animateContentSize().onFocusChanged { focused = it.isFocused },
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = when {
+            focused -> BorderStroke(2.dp, TvV9Red)
+            selected -> BorderStroke(1.dp, TvV9Red)
+            else -> null
+        },
+        shape = RoundedCornerShape(22.dp)
+    ) {
+        Text(
+            title,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+            color = contentColor,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun TvV9GroupVisibilityDialog(
+    groups: List<String>,
+    hiddenGroups: Set<String>,
+    activityToken: Long,
+    onUserActivity: () -> Unit,
+    onToggleVisibility: (String, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val configuration = LocalConfiguration.current
+    val maxListHeight = (configuration.screenHeightDp * 0.58f).coerceAtLeast(150f).dp
+    val firstRowFocusRequester = remember(groups) { FocusRequester() }
+    LaunchedEffect(activityToken) {
+        val token = activityToken
+        delay(60_000L)
+        if (token == activityToken) onDismiss()
+    }
+    LaunchedEffect(groups) {
+        if (groups.isNotEmpty()) {
+            delay(120L)
+            runCatching { firstRowFocusRequester.requestFocus() }
+        }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 520.dp)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        onUserActivity()
+                    }
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown) {
+                        when (event.nativeKeyEvent.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                            KeyEvent.KEYCODE_SPACE -> onUserActivity()
+                        }
+                    }
+                    false
+                },
+            shape = RoundedCornerShape(22.dp),
+            color = TvV9Panel,
+            border = BorderStroke(1.dp, TvV9Red),
+            shadowElevation = 18.dp
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("ВИДИМОСТЬ ГРУПП", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("Скрытые группы и их каналы не отображаются в списке.", color = TvV9Gray, fontSize = 12.sp)
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = maxListHeight),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    items(groups, key = { "manage-group-$it" }) { group ->
+                        val visible = group !in hiddenGroups
+                        var focused by remember(group) { mutableStateOf(false) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .then(if (group == groups.firstOrNull()) Modifier.focusRequester(firstRowFocusRequester) else Modifier)
+                                .onFocusChanged { focused = it.isFocused }
+                                .background(if (focused) TvV9PanelAlt else Color.Transparent, RoundedCornerShape(12.dp))
+                                .border(if (focused) 1.dp else 0.dp, if (focused) TvV9Red else Color.Transparent, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onUserActivity()
+                                    onToggleVisibility(group, !visible)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                group,
+                                modifier = Modifier.weight(1f).alpha(if (visible) 1f else 0.4f),
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            IconButton(
+                                onClick = {
+                                    onUserActivity()
+                                    onToggleVisibility(group, !visible)
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    if (visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = if (visible) "Скрыть группу" else "Показать группу",
+                                    tint = if (visible) TvV9Red else TvV9Gray,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) {
                         Text("ЗАКРЫТЬ", color = TvV9Red, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -2235,7 +2486,21 @@ private fun TvV9Player(
     val playerWindow = activity?.window
     val feedbackContext = LocalContext.current
     val buffering by player.buffering.collectAsStateWithLifecycle()
+    val isUserPaused by player.isUserPaused.collectAsStateWithLifecycle()
     val isCatchupPlayback by player.isCatchupPlayback.collectAsStateWithLifecycle()
+    var pauseElapsedMs by remember(channel.key) { mutableLongStateOf(0L) }
+    LaunchedEffect(channel.key, isUserPaused) {
+        if (!isUserPaused) {
+            pauseElapsedMs = 0L
+            return@LaunchedEffect
+        }
+        val pauseStartedAt = android.os.SystemClock.elapsedRealtime()
+        while (isUserPaused) {
+            pauseElapsedMs = android.os.SystemClock.elapsedRealtime() - pauseStartedAt
+            delay(1_000L)
+        }
+    }
+    val showPauseTimer = isUserPaused && pauseElapsedMs >= 5_000L
     var timelinePositionMs by remember(channel.key) { mutableLongStateOf(0L) }
     var timelineDurationMs by remember(channel.key) { mutableLongStateOf(0L) }
     var timelineDragging by remember(channel.key) { mutableStateOf(false) }
@@ -2548,6 +2813,25 @@ private fun TvV9Player(
         )
 
         val showLoading = loading || error != null
+
+        AnimatedVisibility(
+            visible = !pipMode && showPauseTimer,
+            modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
+            enter = fadeIn(animationSpec = tween(220)),
+            exit = fadeOut(animationSpec = tween(180))
+        ) {
+            Column(
+                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                    .padding(top = 12.dp)
+                    .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(14.dp))
+                    .border(1.dp, TvV9Red.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("НА ПАУЗЕ · " + formatTvTimeline(pauseElapsedMs), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Локальный архив не записывается", color = TvV9Gray, fontSize = 10.sp)
+            }
+        }
 
         if (locked && !pipMode) {
             IconButton(

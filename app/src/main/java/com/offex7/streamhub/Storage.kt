@@ -41,6 +41,7 @@ class SettingsStore(private val context: Context) {
     private val tvFavoritesByPlaylistKey = stringPreferencesKey("favorites_tv_by_playlist_v1")
     private val tvFavoriteTimesByPlaylistKey = stringPreferencesKey("favorites_tv_added_at_by_playlist_v1")
     private val hiddenChannelsByPlaylistKey = stringPreferencesKey("hidden_channels_by_playlist_v1")
+    private val hiddenTvGroupsByPlaylistKey = stringPreferencesKey("hidden_tv_groups_by_playlist_v1")
     private val notificationsEnabledKey = booleanPreferencesKey("notifications_enabled_v1")
     private val holidayNotificationsEnabledKey = booleanPreferencesKey("holiday_notifications_enabled_v1")
     private val holidayDialogShownKey = stringSetPreferencesKey("holiday_dialog_shown_v1")
@@ -200,6 +201,24 @@ class SettingsStore(private val context: Context) {
                 prefs[hiddenChannelsByPlaylistKey] = encodePlaylistSetMap(hidden)
                 prefs.remove(hiddenChannelsKey)
             }
+        }
+    }
+
+    fun hiddenTvGroupsFlow(playlistId: String): Flow<Set<String>> =
+        context.dataStore.data.map { decodePlaylistSetMap(it[hiddenTvGroupsByPlaylistKey])[playlistId].orEmpty() }
+
+    suspend fun hiddenTvGroups(playlistId: String): Set<String> =
+        decodePlaylistSetMap(context.dataStore.data.first()[hiddenTvGroupsByPlaylistKey])[playlistId].orEmpty()
+
+    suspend fun setTvGroupHidden(groupTitle: String, hidden: Boolean, playlistId: String) {
+        val group = groupTitle.trim()
+        if (group.isBlank() || playlistId.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val map = decodePlaylistSetMap(prefs[hiddenTvGroupsByPlaylistKey])
+            val values = map[playlistId].orEmpty().toMutableSet()
+            if (hidden) values.add(group) else values.remove(group)
+            if (values.isEmpty()) map.remove(playlistId) else map[playlistId] = values
+            prefs[hiddenTvGroupsByPlaylistKey] = encodePlaylistSetMap(map)
         }
     }
 
@@ -879,6 +898,7 @@ class SettingsStore(private val context: Context) {
         tvFavoritesByPlaylistKey.name,
         tvFavoriteTimesByPlaylistKey.name,
         hiddenChannelsByPlaylistKey.name,
+        hiddenTvGroupsByPlaylistKey.name,
         tvFavoriteTimesKey.name,
         radioFavoriteTimesKey.name,
         equalizerPresetKey.name,
@@ -1014,7 +1034,7 @@ class SettingsStore(private val context: Context) {
             require(value.length <= 256_000) { "Слишком большое значение параметра $name." }
             when (name) {
                 userPlaylistsStorage.name -> validateBackupPlaylistJson(value)
-                tvFavoritesByPlaylistKey.name, hiddenChannelsByPlaylistKey.name -> validateBackupSetMap(value)
+                tvFavoritesByPlaylistKey.name, hiddenChannelsByPlaylistKey.name, hiddenTvGroupsByPlaylistKey.name -> validateBackupSetMap(value)
                 tvFavoriteTimesByPlaylistKey.name -> validateBackupPlaylistTimesMap(value)
                 tvFavoriteTimesKey.name, radioFavoriteTimesKey.name -> validateBackupFavoriteTimes(value)
                 energySavingModeKey.name -> require(value in setOf("OFF", "ON", "AUTO")) { "Некорректный режим энергосбережения." }
