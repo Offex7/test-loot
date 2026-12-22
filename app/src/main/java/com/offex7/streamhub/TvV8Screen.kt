@@ -250,7 +250,7 @@ fun TvV8Screen(
     val network by rememberTvV9Network()
     var hiddenChannels by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptySet<String>()) }
     var hiddenGroups by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptySet<String>()) }
-    var selectedGroupsBySource by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptyMap<String, String>()) }
+    var selectedGroupsBySource by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(emptyMap<String, String>()) }
     var groupVisibilityDialogVisible by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var groupDialogActivityToken by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     val error by player.error.collectAsStateWithLifecycle()
