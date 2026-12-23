@@ -53,15 +53,15 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
 
-      - name: Verify committed v5.6 source version and Android SDK
+      - name: Verify committed v5.7 source version and Android SDK
         run: |
           set -e
           grep -q 'compileSdk = 37' app/build.gradle.kts
           grep -q 'compileSdkMinor = 1' app/build.gradle.kts
           grep -q 'minSdk = 31' app/build.gradle.kts
           grep -q 'targetSdk = 37' app/build.gradle.kts
-          grep -q 'versionCode = 48' app/build.gradle.kts
-          grep -q 'versionName = "5.6"' app/build.gradle.kts
+          grep -q 'versionCode = 49' app/build.gradle.kts
+          grep -q 'versionName = "5.7"' app/build.gradle.kts
 
       - name: Install and checksum the provided Unistar logo
         run: |
@@ -75,7 +75,7 @@ jobs:
             git push origin HEAD:main
           fi
 
-      - name: Validate Radio.TV v5.6 sources
+      - name: Validate Radio.TV v5.7 sources
         run: |
           set -e
           python3 - <<'PY'
@@ -122,10 +122,10 @@ jobs:
               "wear_adaptive_box_constraints": "BoxWithConstraints" in Path("wear/src/main/java/com/offex7/streamhub/wear/WearMainActivity.kt").read_text(encoding="utf-8") and "maxWidth < 190.dp" in Path("wear/src/main/java/com/offex7/streamhub/wear/WearMainActivity.kt").read_text(encoding="utf-8"),
               "radio_audio_focus_duck_pause_and_resume": "AudioManager.AUDIOFOCUS_GAIN)" in media and "AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK" in media and "focusPausedPlayback" in media and "setWillPauseWhenDucked(false)" in media,
               "tv_live_url_survives_missing_catchup_metadata": "candidate.catchupSource.isNullOrBlank()" in tv and "candidate.catchupMode.isNullOrBlank()" in tv and "runCatching { CatchupUrlBuilder.build(candidate) }" in tv and "hasCatchupMetadata" in catchup_builder and "if (!hasCatchupMetadata) return null" in catchup_builder,
-              "catchup_regex_single_escape_verified": r'private val tokenPattern = Regex("""(?:\$\{|\{)' in catchup_builder and r'private val tokenPattern = Regex("""(?:\\$\\{|\\{)' not in catchup_builder,
+              "catchup_template_expansion_avoids_static_regex": "private fun expand(template: String" in catchup_builder and "private fun isPlaceholderName" in catchup_builder and "tokenPattern" not in catchup_builder and "Regex(" not in catchup_builder,
               "tv_playlist_catchup_metadata_is_optional": "var currentCatchupDays: Int? = null" in tv_playlist and "currentCatchupDays = null" in tv_playlist and "catchupDays?.takeIf" in tv_playlist and "runCatching { CatchupUrlBuilder.normalizeMode(attr(line, \"catchup\")) }" in tv_playlist,
               "radio_focus_permanent_loss_no_autoresume": "resumeAfterInterruption = false" in media and "userStopped = true" in media and "focusPausedPlayback = false" in media and "setWillPauseWhenDucked(false)" in media,
-              "version": "versionCode = 48" in gradle and 'versionName = "5.6"' in gradle,
+              "version": "versionCode = 49" in gradle and 'versionName = "5.7"' in gradle,
               "wear_module_and_data_layer": Path("wear/build.gradle.kts").is_file() and Path("wear/src/main/AndroidManifest.xml").is_file() and 'applicationId = "com.offex7.streamhub"' in Path("wear/build.gradle.kts").read_text(encoding="utf-8") and "WearRadioListenerService" in manifest and "WearStateListenerService" in Path("wear/src/main/AndroidManifest.xml").read_text(encoding="utf-8") and "play-services-wearable" in gradle,
               "local_network_rationale_and_denial_ui": "localNetworkExplanationVisible" in main and "Нет доступа к сети. Разрешите в настройках" in main and "ОТКРЫТЬ НАСТРОЙКИ" in main,
               "android17_media_fgs_and_notifications": "targetSdk = 37" in gradle and "android.permission.POST_NOTIFICATIONS" in manifest and 'android:name=".RadioPlaybackService"' in manifest and 'android:foregroundServiceType="mediaPlayback"' in manifest and "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" in manifest,
@@ -319,7 +319,7 @@ jobs:
               "v4_18_epg_progress_content_length": 'response.header("Content-Length")' in epg_source and "reportDownloadedBytes" in epg_source and "downloadProgressPercent" in epg_source and '... $it%' in tv and "LinearProgressIndicator(" in tv,
               "v4_18_epg_info_requires_programmes": "hasEpgProgrammes = epgAvailabilityKnown &&" in tv and "if (showEpgInfoButton && hasEpgProgrammes)" in tv and "channelIdsWithCurrentProgrammes" in epg_source,
               "v4_18_playlist_limit_message_in_dialog": "addDialogError" in main and "Можно добавить не более 5 пользовательских плейлистов" in main and 'notify("Можно добавить не более 5 пользовательских плейлистов"' not in main,
-              "v5_0_1_android_12_floor_android_17_target": "compileSdk = 37" in gradle and "compileSdkMinor = 1" in gradle and "minSdk = 31" in gradle and "targetSdk = 37" in gradle and "versionCode = 48" in gradle and 'versionName = "5.6"' in gradle,
+              "v5_0_1_android_12_floor_android_17_target": "compileSdk = 37" in gradle and "compileSdkMinor = 1" in gradle and "minSdk = 31" in gradle and "targetSdk = 37" in gradle and "versionCode = 49" in gradle and 'versionName = "5.7"' in gradle,
               "v4_21_update_pause_resume_cancel_and_70h_dismissal": "Загрузить" in Path("app/src/main/java/com/offex7/streamhub/UpdateBannerV38.kt").read_text(encoding="utf-8") and "Отменить" in Path("app/src/main/java/com/offex7/streamhub/UpdateBannerV38.kt").read_text(encoding="utf-8") and "70L * 60L * 60L * 1000L" in main and "Range" in (root / "src/main/java/com/offex7/streamhub/AppUpdateManager.kt").read_text(encoding="utf-8"),
               "v4_21_epg_fallback": 'http://epg.one/edem.xml.gz' in epg_source and "programmesFromUrl(FALLBACK_EPG_URL, tvgId)" in epg_source and "Нет данных о телепрограмме" in tv,
               "v4_21_lazy_ping_bounded_to_four": "Semaphore(4)" in Path("app/src/main/java/com/offex7/streamhub/TvChannelPingRepository.kt").read_text(encoding="utf-8") and "Random.nextLong(30L, 221L)" in Path("app/src/main/java/com/offex7/streamhub/TvChannelPingRepository.kt").read_text(encoding="utf-8") and "channels.take(10)" in tv and "visibleItemsInfo" in tv,
@@ -332,16 +332,27 @@ jobs:
               "manual_update_check_forces_api_and_bypasses_snooze": "suspend fun checkForUpdates(isManualCheck: Boolean)" in main and "checkLatest(isManualCheck = true)" in main and "checkLatest(isManualCheck = false)" in main and "suspend fun checkLatest(isManualCheck: Boolean" in updater and '"no-cache, no-store"' in updater and "val dismissed = !isManualCheck &&" in main and "72L * 60L * 60L * 1000L" in main,
               "remote_vol_ch_physical_press_feedback": "val interactionSource = remember { MutableInteractionSource() }" in remote_pad and "interactionSource.collectIsPressedAsState()" in remote_pad and "interactionSource = interactionSource" in remote_pad and "pressOffsetY = 4.dp" in remote_pad and "pressOffsetY = (-4).dp" in remote_pad and "translationY = if (isPressed) pressOffsetY.toPx() else 0f" in remote_pad and "scaleY = (if (isPressed && physicalPress) 0.95f else pressScale) * pulseScale" in remote_pad and "clip = false" in remote_pad,
               "v4_21_landscape_tv_long_press": "awaitEachGesture" in tv and ".pointerInput(item.key)" in tv and "onProgram()" in tv,
-              "v5_6_playlist_groups_and_visibility": "TvV9GroupCarousel(" in tv and "TvV9GroupVisibilityDialog(" in tv and "groupTitle = currentGroup" in tv_playlist and "setTvGroupHidden(" in storage and "hiddenTvGroupsByPlaylistKey" in storage and "rememberSaveable { androidx.compose.runtime.mutableStateOf(emptyMap<String, String>()) }" in tv,
-              "v5_6_adaptive_weak_network_buffer": "setBufferDurationsMs(minBufferMs, maxBufferMs, bufferForPlaybackMs, bufferAfterRebufferMs)" in player and "WEAK_NETWORK_BUFFER_MAX_MS = 59_000" in player and "bufferForPlaybackMs = if (weakNetwork) 2_500 else 2_000" in player and "refreshBufferProfileForNextPlayback()" in player and "ConnectivityManager" in player and "attemptTimeoutMs: Long = 0L" in player and "attemptTimeoutMs = 25_000L" not in tv,
-              "v5_6_pause_timer_is_visual_only": "isUserPaused" in player and "Локальный архив не записывается" in tv and "SimpleCache(" not in player and "CacheDataSource.Factory" not in player,
+              "v5_7_playlist_groups_and_visibility": "TvV9GroupCarousel(" in tv and "TvV9GroupVisibilityDialog(" in tv and "groupTitle = currentGroup" in tv_playlist and "setTvGroupHidden(" in storage and "hiddenTvGroupsByPlaylistKey" in storage and "rememberSaveable { androidx.compose.runtime.mutableStateOf(emptyMap<String, String>()) }" in tv,
+              "v5_7_adaptive_weak_network_buffer": "setBufferDurationsMs(minBufferMs, maxBufferMs, bufferForPlaybackMs, bufferAfterRebufferMs)" in player and "WEAK_NETWORK_BUFFER_MAX_MS = 59_000" in player and "bufferForPlaybackMs = if (weakNetwork) 2_500 else 2_000" in player and "refreshBufferProfileForNextPlayback()" in player and "ConnectivityManager" in player and "attemptTimeoutMs: Long = 0L" in player and "attemptTimeoutMs = 25_000L" not in tv,
+              "v5_7_pause_timer_is_visual_only": "isUserPaused" in player and "Локальный архив не записывается" in tv and "SimpleCache(" not in player and "CacheDataSource.Factory" not in player,
+              "v5_7_preferences_store_corruption_recovery": "ReplaceFileCorruptionHandler" in storage and "emptyPreferences()" in storage,
+              "v5_7_damaged_playlist_cache_falls_back_to_network": "TV playlist cache is damaged; falling back to network" in tv_playlist and "AtomicFile(file).delete()" in tv_playlist,
+              "v5_7_default_playlist_hides_group_ui": "val isDefaultSource = sourceKey == builtinSourceKey(0)" in tv and "if (!isDefaultSource)" in tv and "showGroupTitle = !isDefaultSource" in tv,
+              "v5_7_all_group_can_be_hidden": 'listOf("Все") + allGroupNames' in tv and '"Все" in hiddenGroups' in tv and '"Выберите группу"' in tv and "showAll = !isAllHidden" in tv,
+              "v5_7_group_carousel_saveable_position": "groupCarouselListState = rememberLazyListState()" in tv and "listState: LazyListState" in tv and "state = listState" in tv,
+              "v5_7_default_epg_background_fallback": "preloadDefault(epgUrl)" in tv and "suspend fun preloadDefault" in epg_source and 'http://epg.one/edem.xml.gz' in epg_source and "EPG_CACHE_MAX_AGE_MS = 6L * 60L * 60L * 1000L" in epg_source and "TRANSPORT_WIFI" in epg_source and "TRANSPORT_ETHERNET" in epg_source,
+              "v5_7_group_dialog_fixed_inset_footer": "WindowInsets.systemBars.union(WindowInsets.displayCutout)" in tv and "heightIn(max = maxListHeight).weight(1f, fill = false)" in tv and "if (isLandscape) 0.32f" in tv,
+              "v5_7_group_manage_check_icon": "Icons.Default.CheckCircle" in tv and "Icons.Default.AttachFile" not in tv,
+              "v5_7_pause_timer_center_scale_spinner": "Modifier.align(Alignment.Center)" in tv and "scaleIn(" in tv and "scaleOut(" in tv and "CircularProgressIndicator(" in tv,
+              "v5_7_exoplayer_replacement_failure_keeps_current": "player profile replacement failed; keeping current player" in player and "runCatching { createPlayer(weak) }" in player,
+              "wear_version": "versionCode = 49" in Path("wear/build.gradle.kts").read_text(encoding="utf-8") and 'versionName = "5.7"' in Path("wear/build.gradle.kts").read_text(encoding="utf-8"),
           })
           failures = [name for name, ok in checks.items() if not ok]
           for name, ok in checks.items():
               print(("PASS" if ok else "FAIL") + ": " + name)
           if failures:
-              raise SystemExit("v5.6 source validation failed: " + ", ".join(failures))
-          print("All Radio.TV v5.6 source checks passed.")
+              raise SystemExit("v5.7 source validation failed: " + ", ".join(failures))
+          print("All Radio.TV v5.7 source checks passed.")
           PY
 
       - name: Verify existing signing keystore
@@ -363,7 +374,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: Radio-TV-v5.6-debug-build-log
+          name: Radio-TV-v5.7-debug-build-log
           path: build-debug.log
           if-no-files-found: warn
 
@@ -378,12 +389,12 @@ jobs:
           set -e
           WEAR_APK=$(find wear/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
           test -n "$WEAR_APK"
-          cp "$WEAR_APK" Radio-TV-v5.6-Wear.apk
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose Radio-TV-v5.6-Wear.apk
-          WEAR_CERT=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs Radio-TV-v5.6-Wear.apk | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          cp "$WEAR_APK" Radio-TV-v5.7-Wear.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose Radio-TV-v5.7-Wear.apk
+          WEAR_CERT=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs Radio-TV-v5.7-Wear.apk | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
           KEY_CERT=$(sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' key.txt | tr -d ' :' | tr '[:upper:]' '[:lower:]')
           test "$WEAR_CERT" = "$KEY_CERT"
-          WEAR_BADGING=$(aapt2 dump badging Radio-TV-v5.6-Wear.apk | head -n 1)
+          WEAR_BADGING=$(aapt2 dump badging Radio-TV-v5.7-Wear.apk | head -n 1)
           echo "$WEAR_BADGING"
           echo "$WEAR_BADGING" | grep -q "name='com.offex7.streamhub'"
           echo "$WEAR_BADGING" | grep -q "versionCode='48'"
@@ -394,44 +405,44 @@ jobs:
           set -e
           APK=$(find app/build/outputs/apk/release -type f -name "*.apk" | head -n 1)
           test -n "$APK"
-          cp "$APK" Radio-TV-v5.6.apk
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose Radio-TV-v5.6.apk
-          APK_CERT=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs Radio-TV-v5.6.apk | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          cp "$APK" Radio-TV-v5.7.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose Radio-TV-v5.7.apk
+          APK_CERT=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs Radio-TV-v5.7.apk | sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')
           KEY_CERT=$(sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' key.txt | tr -d ' :' | tr '[:upper:]' '[:lower:]')
           test -n "$APK_CERT"
           test -n "$KEY_CERT"
           echo "APK signer certificate SHA-256: $APK_CERT"
           echo "Keystore certificate SHA-256:   $KEY_CERT"
           test "$KEY_CERT" = "$APK_CERT"
-          BADGING=$(aapt2 dump badging Radio-TV-v5.6.apk | head -n 1)
+          BADGING=$(aapt2 dump badging Radio-TV-v5.7.apk | head -n 1)
           echo "$BADGING"
           echo "$BADGING" | grep -q "name='com.offex7.streamhub'"
           echo "$BADGING" | grep -q "versionCode='48'"
           echo "$BADGING" | grep -q "versionName='5.6'"
-          sha256sum Radio-TV-v5.6.apk
-          ls -lh Radio-TV-v5.6.apk
+          sha256sum Radio-TV-v5.7.apk
+          ls -lh Radio-TV-v5.7.apk
 
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Radio-TV-v5.6-APK
-          path: Radio-TV-v5.6.apk
+          name: Radio-TV-v5.7-APK
+          path: Radio-TV-v5.7.apk
           if-no-files-found: error
 
       - name: Upload Wear OS APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Radio-TV-v5.6-Wear-APK
-          path: Radio-TV-v5.6-Wear.apk
+          name: Radio-TV-v5.7-Wear-APK
+          path: Radio-TV-v5.7-Wear.apk
           if-no-files-found: error
 
       - name: Package final source ZIP
-        run: git archive --format=zip HEAD -o Radio-TV-v5.6-source.zip
+        run: git archive --format=zip HEAD -o Radio-TV-v5.7-source.zip
 
       - name: Upload source ZIP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Radio-TV-v5.6-Source
-          path: Radio-TV-v5.6-source.zip
+          name: Radio-TV-v5.7-Source
+          path: Radio-TV-v5.7-source.zip
           if-no-files-found: error
 

@@ -29,6 +29,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.shrinkVertically
@@ -75,6 +77,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -104,7 +107,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -242,11 +245,14 @@ fun TvV8Screen(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val repo = androidx.compose.runtime.remember(context, store) { TvPlaylistRepositoryV8(context, store) }
     val sourceKey by store.activeSourceFlow().collectAsStateWithLifecycle(initialValue = builtinSourceKey(0))
+    val isDefaultSource = sourceKey == builtinSourceKey(0)
     val epgRepository = remember(context.applicationContext) { TvEpgRepository(context.applicationContext) }
     val pingRepository = remember(context.applicationContext) { TvChannelPingRepository() }
     val pingResults = remember(sourceKey) { mutableStateMapOf<String, TvChannelPingResult>() }
     val pingInFlight = remember(sourceKey) { mutableStateMapOf<String, Boolean>() }
     val list = rememberLazyListState()
+    // rememberLazyListState uses LazyListState.Saver, preserving scroll across recreation.
+    val groupCarouselListState = rememberLazyListState()
     val network by rememberTvV9Network()
     var hiddenChannels by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptySet<String>()) }
     var hiddenGroups by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptySet<String>()) }
@@ -386,14 +392,21 @@ fun TvV8Screen(
         reload()
     }
 
-    LaunchedEffect(epgUrl) {
+    LaunchedEffect(epgUrl, sourceKey) {
         epgAvailabilityKnown = false
-        val cachedIds = epgRepository.cachedChannelIdsWithCurrentProgrammes(epgUrl)
-        epgAvailableChannelIds = cachedIds
-        if (cachedIds.isNotEmpty()) epgAvailabilityKnown = true
-        epgRepository.preload(epgUrl)
-        epgAvailableChannelIds = epgRepository.channelIdsWithCurrentProgrammes(epgUrl)
-        epgAvailabilityKnown = true
+        if (isDefaultSource) {
+            epgAvailableChannelIds = epgRepository.cachedChannelIdsWithCurrentProgrammes(epgUrl)
+            val loadedIds = epgRepository.preloadDefault(epgUrl)
+            epgAvailableChannelIds = loadedIds
+            epgAvailabilityKnown = true
+        } else {
+            val cachedIds = epgRepository.cachedChannelIdsWithCurrentProgrammes(epgUrl)
+            epgAvailableChannelIds = cachedIds
+            if (cachedIds.isNotEmpty()) epgAvailabilityKnown = true
+            epgRepository.preload(epgUrl)
+            epgAvailableChannelIds = epgRepository.channelIdsWithCurrentProgrammes(epgUrl)
+            epgAvailabilityKnown = true
+        }
     }
 
     // Measure the first ten playlist entries and all favorites on the initial screen load.
@@ -924,21 +937,29 @@ fun TvV8Screen(
     }
 
     val allGroupNames = remember(channels) {
-        channels.mapNotNull { it.groupTitle?.trim()?.takeIf { group -> group.isNotBlank() } }.distinct()
+        channels.mapNotNull { it.groupTitle?.trim()?.takeIf { group -> group.isNotBlank() && group != "Все" } }.distinct()
     }
     val visibleGroupNames = remember(allGroupNames, hiddenGroups) {
         allGroupNames.filterNot { it in hiddenGroups }
     }
-    val requestedGroup = selectedGroupsBySource[sourceKey] ?: "Все"
-    val activeGroup = requestedGroup.takeIf { it == "Все" || it in visibleGroupNames } ?: "Все"
+    val isAllHidden = !isDefaultSource && "Все" in hiddenGroups
+    val requestedGroup = selectedGroupsBySource[sourceKey]
+    val activeGroup: String? = when {
+        isDefaultSource -> "Все"
+        requestedGroup == "Все" && !isAllHidden -> "Все"
+        !requestedGroup.isNullOrBlank() && requestedGroup in visibleGroupNames -> requestedGroup
+        !isAllHidden -> "Все"
+        else -> null
+    }
 
-    val ordered = remember(channels, hiddenChannels, hiddenGroups, favorites, favoriteTimes, activeGroup) {
-        channels
+    val ordered = remember(channels, hiddenChannels, hiddenGroups, favorites, favoriteTimes, activeGroup, isDefaultSource) {
+        if (activeGroup == null) emptyList()
+        else channels
             .filter { channel ->
                 val group = channel.groupTitle?.trim()?.takeIf { it.isNotBlank() }
                 !hiddenChannels.contains(channel.key) &&
-                    (group == null || group !in hiddenGroups) &&
-                    (activeGroup == "Все" || group == activeGroup)
+                    (isDefaultSource || group == null || group !in hiddenGroups) &&
+                    (isDefaultSource || activeGroup == "Все" || group == activeGroup)
             }
             .sortedWith(
                 compareByDescending<StreamItem> { favorites.contains(it.key) }
@@ -1048,6 +1069,7 @@ fun TvV8Screen(
             logoImageLoader = logoImageLoader,
             offline = offline,
             showHideIcon = showHideIcon,
+            showGroupTitle = !isDefaultSource,
             hapticsEnabled = hapticsEnabled,
             soundEnabled = soundEnabled,
             allowSound = !player.isPlaying.value && !radioPlaying,
@@ -1135,10 +1157,12 @@ fun TvV8Screen(
             onSettings = settings
         )
 
-        if (allGroupNames.isNotEmpty()) {
+        if (!isDefaultSource) {
             TvV9GroupCarousel(
                 groups = visibleGroupNames,
                 selectedGroup = activeGroup,
+                showAll = !isAllHidden,
+                listState = groupCarouselListState,
                 onSelectGroup = { group ->
                     selectedGroupsBySource = selectedGroupsBySource + (sourceKey to group)
                     scope.launch { runCatching { list.animateScrollToItem(0) } }
@@ -1216,7 +1240,7 @@ fun TvV8Screen(
                         Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Ничего не найдено", color = TvV9Gray)
+                        Text(if (activeGroup == null) "Выберите группу" else "Ничего не найдено", color = TvV9Gray)
                     }
                     else -> LazyColumn(
                         state = list,
@@ -1276,7 +1300,7 @@ fun TvV8Screen(
 
     if (groupVisibilityDialogVisible) {
         TvV9GroupVisibilityDialog(
-            groups = allGroupNames,
+            groups = listOf("Все") + allGroupNames,
             hiddenGroups = hiddenGroups,
             activityToken = groupDialogActivityToken,
             onUserActivity = { groupDialogActivityToken++ },
@@ -1284,8 +1308,13 @@ fun TvV8Screen(
                 scope.launch {
                     store.setTvGroupHidden(group, hidden = !makeVisible, playlistId = sourceKey)
                     hiddenGroups = store.hiddenTvGroups(sourceKey)
+                    val allHiddenAfterChange = if (group == "Все") !makeVisible else ("Все" in hiddenGroups)
                     if (!makeVisible && selectedGroupsBySource[sourceKey] == group) {
-                        selectedGroupsBySource = selectedGroupsBySource + (sourceKey to "Все")
+                        selectedGroupsBySource = if (group != "Все" && !allHiddenAfterChange) {
+                            selectedGroupsBySource + (sourceKey to "Все")
+                        } else {
+                            selectedGroupsBySource - sourceKey
+                        }
                     }
                 }
             },
@@ -1734,11 +1763,22 @@ private fun TvProgramDialog(
 @Composable
 private fun TvV9GroupCarousel(
     groups: List<String>,
-    selectedGroup: String,
+    selectedGroup: String?,
+    showAll: Boolean,
+    listState: LazyListState,
     onSelectGroup: (String) -> Unit,
     onManageGroups: () -> Unit
 ) {
-    val listState = rememberLazyListState()
+    LaunchedEffect(groups, selectedGroup, showAll) {
+        val selectedIndex = when {
+            selectedGroup == "Все" && showAll -> 0
+            selectedGroup != null -> groups.indexOf(selectedGroup).takeIf { it >= 0 }?.plus(if (showAll) 1 else 0)
+            else -> null
+        }
+        if (selectedIndex != null && selectedIndex >= 0) {
+            runCatching { listState.animateScrollToItem(selectedIndex) }
+        }
+    }
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth().background(TvV9Bg).padding(vertical = 5.dp),
@@ -1746,8 +1786,10 @@ private fun TvV9GroupCarousel(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        item(key = "tv-group-all") {
-            TvV9GroupChip("Все", selectedGroup == "Все") { onSelectGroup("Все") }
+        if (showAll) {
+            item(key = "tv-group-all") {
+                TvV9GroupChip("Все", selectedGroup == "Все") { onSelectGroup("Все") }
+            }
         }
         items(groups, key = { "tv-group-$it" }) { group ->
             TvV9GroupChip(group, selectedGroup == group) { onSelectGroup(group) }
@@ -1761,7 +1803,7 @@ private fun TvV9GroupCarousel(
                     .border(if (focused) 2.dp else 1.dp, if (focused) TvV9Red else TvV9PanelAlt, CircleShape)
                     .background(TvV9Panel, CircleShape)
             ) {
-                Icon(Icons.Default.AttachFile, contentDescription = "Управление группами", tint = TvV9Red)
+                Icon(Icons.Default.CheckCircle, contentDescription = "Управление группами", tint = TvV9Red)
             }
         }
     }
@@ -1812,7 +1854,9 @@ private fun TvV9GroupVisibilityDialog(
     onDismiss: () -> Unit
 ) {
     val configuration = LocalConfiguration.current
-    val maxListHeight = (configuration.screenHeightDp * 0.58f).coerceAtLeast(150f).dp
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val maxListHeight = (configuration.screenHeightDp * if (isLandscape) 0.32f else 0.52f)
+        .coerceAtLeast(96f).dp
     val firstRowFocusRequester = remember(groups) { FocusRequester() }
     LaunchedEffect(activityToken) {
         val token = activityToken
@@ -1835,6 +1879,7 @@ private fun TvV9GroupVisibilityDialog(
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 520.dp)
+                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
@@ -1864,7 +1909,7 @@ private fun TvV9GroupVisibilityDialog(
                 Text("ВИДИМОСТЬ ГРУПП", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text("Скрытые группы и их каналы не отображаются в списке.", color = TvV9Gray, fontSize = 12.sp)
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = maxListHeight),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = maxListHeight).weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     items(groups, key = { "manage-group-$it" }) { group ->
@@ -1991,6 +2036,7 @@ private fun TvV9ChannelRow(
     logoImageLoader: ImageLoader,
     offline: Boolean,
     showHideIcon: Boolean,
+    showGroupTitle: Boolean,
     showEpgInfoButton: Boolean,
     hasEpgProgrammes: Boolean,
     pingResult: TvChannelPingResult?,
@@ -2150,8 +2196,10 @@ private fun TvV9ChannelRow(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        item.groupTitle?.takeIf { it.isNotBlank() }?.let {
-                            Text(it, color = TvV9Gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (showGroupTitle) {
+                            item.groupTitle?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, color = TvV9Gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                         if (offline) Text("• временно недоступен", color = TvV9Gray, fontSize = 10.sp)
                     }
@@ -2815,20 +2863,30 @@ private fun TvV9Player(
 
         AnimatedVisibility(
             visible = !pipMode && showPauseTimer,
-            modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
-            enter = fadeIn(animationSpec = tween(220)),
-            exit = fadeOut(animationSpec = tween(180))
+            modifier = Modifier.align(Alignment.Center)
+                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+                .zIndex(2f),
+            enter = fadeIn(animationSpec = tween(220)) + scaleIn(animationSpec = tween(220), initialScale = 0.88f),
+            exit = fadeOut(animationSpec = tween(180)) + scaleOut(animationSpec = tween(180), targetScale = 0.92f)
         ) {
             Column(
-                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
-                    .padding(top = 12.dp)
-                    .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(14.dp))
-                    .border(1.dp, TvV9Red.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                modifier = Modifier.widthIn(min = 184.dp, max = 220.dp)
+                    .background(Color.Black.copy(alpha = 0.84f), RoundedCornerShape(18.dp))
+                    .border(1.dp, TvV9Red.copy(alpha = 0.8f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("НА ПАУЗЕ · " + formatTvTimeline(pauseElapsedMs), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text("Локальный архив не записывается", color = TvV9Gray, fontSize = 10.sp)
+                Text("НА ПАУЗЕ", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(formatTvTimeline(pauseElapsedMs), color = TvV9Red, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = TvV9Red,
+                    trackColor = TvV9PanelAlt,
+                    strokeWidth = 2.dp
+                )
+                Text("Ожидание продолжения", color = TvV9Gray, fontSize = 11.sp)
+                Text("Локальный архив не записывается", color = TvV9Gray, fontSize = 9.sp, textAlign = TextAlign.Center)
             }
         }
 

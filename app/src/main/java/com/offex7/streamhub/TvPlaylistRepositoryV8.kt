@@ -71,11 +71,20 @@ class TvPlaylistRepositoryV8(context: Context, private val store: SettingsStore)
         val file = cacheFile(source)
         // A valid local playlist remains usable even when it is older than 24 hours.
         // The fresh network parse below updates it in the background.
-        val parsed = runCatching { parsePlaylist(readCacheAtomically(file), source.url) }.getOrNull()
-            ?: return@withContext null
-        parsed.items.takeIf { it.isNotEmpty() }?.let {
-            TvLoadedPlaylist(source.key, source.name, it, parsed.epgUrl)
+        val parsed = runCatching { parsePlaylist(readCacheAtomically(file), source.url) }
+            .getOrElse { error ->
+                LogExporter.log("TV playlist cache is damaged; falling back to network: " + (error.message ?: "unknown error"))
+                runCatching { AtomicFile(file).delete() }
+                runCatching { AtomicFile(timestampFile(source)).delete() }
+                return@withContext null
+            }
+        if (parsed.items.isEmpty()) {
+            LogExporter.log("TV playlist cache contains no channels; falling back to network")
+            runCatching { AtomicFile(file).delete() }
+            runCatching { AtomicFile(timestampFile(source)).delete() }
+            return@withContext null
         }
+        TvLoadedPlaylist(source.key, source.name, parsed.items, parsed.epgUrl)
     }
 
     suspend fun checkAvailability(url: String): AvailabilityStatus = withContext(Dispatchers.IO) {

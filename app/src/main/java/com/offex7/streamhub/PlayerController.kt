@@ -465,9 +465,12 @@ class PlayerController(context: Context) {
         _weakNetwork.value = weak
         if (weak == weakNetworkBufferProfile) return
         val previousPlayer = currentPlayer
-        weakNetworkBufferProfile = weak
-        val replacement = createPlayer(weak)
+        val replacement = runCatching { createPlayer(weak) }
+            .onFailure { LogExporter.log("TV player profile replacement failed; keeping current player: " + (it.message ?: "unknown error")) }
+            .getOrNull()
+            ?: return
         replacement.volume = previousPlayer.volume
+        weakNetworkBufferProfile = weak
         runCatching { previousPlayer.pause() }
         currentPlayer = replacement
         _playerInstance.value = replacement

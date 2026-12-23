@@ -111,6 +111,30 @@ class TvEpgRepository(context: Context) {
         }
     }
 
+    /**
+     * Preload the default playlist catalogue off the UI thread. If its own EPG
+     * link is absent or unusable, quietly try the established Edem fallback.
+     * Network policy and the six-hour cache are enforced by loadCatalogLocked.
+     */
+    suspend fun preloadDefault(epgUrl: String?): Set<String> = withContext(Dispatchers.IO) {
+        val urls = buildList {
+            epgUrl?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
+            add(FALLBACK_EPG_URL)
+        }.distinct()
+        for (url in urls) {
+            try {
+                val catalog = mutex.withLock { loadCatalogLocked(url).catalog } ?: continue
+                val currentIds = currentProgrammeChannelIds(catalog)
+                if (currentIds.isNotEmpty()) return@withContext currentIds
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TV_EPG_TAG, "Default EPG preload skipped for " + url, error)
+            }
+        }
+        emptySet()
+    }
+
     suspend fun programmes(
         epgUrl: String?,
         tvgId: String?,
