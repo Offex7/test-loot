@@ -117,6 +117,12 @@ class TvEpgRepository(context: Context) {
      * Network policy and the six-hour cache are enforced by loadCatalogLocked.
      */
     suspend fun preloadDefault(epgUrl: String?): Set<String> = withContext(Dispatchers.IO) {
+        val cachedPrimaryIds = cachedChannelIdsWithCurrentProgrammes(epgUrl)
+        val cachedFallbackIds = cachedChannelIdsWithCurrentProgrammes(FALLBACK_EPG_URL)
+        if (!hasWifiOrEthernetConnection()) {
+            return@withContext cachedPrimaryIds.ifEmpty { cachedFallbackIds }
+        }
+
         val urls = buildList {
             epgUrl?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
             add(FALLBACK_EPG_URL)
@@ -288,6 +294,16 @@ class TvEpgRepository(context: Context) {
             if (cachedCatalog != null) CatalogLoad(cachedCatalog, null)
             else CatalogLoad(null, TvEpgUnavailableReason.INVALID_OR_EMPTY)
         }
+    }
+
+    /** Background preload for the built-in default source is Wi-Fi/Ethernet only. */
+    private fun hasWifiOrEthernetConnection(): Boolean {
+        val manager = connectivityManager ?: return false
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
     }
 
     private fun networkPolicy(): EpgNetworkPolicy {

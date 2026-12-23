@@ -340,7 +340,7 @@ jobs:
               "v5_7_default_playlist_hides_group_ui": "val isDefaultSource = sourceKey == builtinSourceKey(0)" in tv and "if (!isDefaultSource)" in tv and "showGroupTitle = !isDefaultSource" in tv,
               "v5_7_all_group_can_be_hidden": 'listOf("Все") + allGroupNames' in tv and '"Все" in hiddenGroups' in tv and '"Выберите группу"' in tv and "showAll = !isAllHidden" in tv,
               "v5_7_group_carousel_saveable_position": "groupCarouselListState = rememberLazyListState()" in tv and "listState: LazyListState" in tv and "state = listState" in tv,
-              "v5_7_default_epg_background_fallback": "preloadDefault(epgUrl)" in tv and "suspend fun preloadDefault" in epg_source and 'http://epg.one/edem.xml.gz' in epg_source and "EPG_CACHE_MAX_AGE_MS = 6L * 60L * 60L * 1000L" in epg_source and "TRANSPORT_WIFI" in epg_source and "TRANSPORT_ETHERNET" in epg_source,
+              "v5_7_default_epg_background_fallback": "preloadDefault(epgUrl)" in tv and "loading || channels.isEmpty()" in tv and "suspend fun preloadDefault" in epg_source and "hasWifiOrEthernetConnection()" in epg_source and "TRANSPORT_WIFI" in epg_source and "TRANSPORT_ETHERNET" in epg_source and 'http://epg.one/edem.xml.gz' in epg_source and "EPG_CACHE_MAX_AGE_MS = 6L * 60L * 60L * 1000L" in epg_source,
               "v5_7_group_dialog_fixed_inset_footer": "WindowInsets.systemBars.union(WindowInsets.displayCutout)" in tv and "heightIn(max = maxListHeight).weight(1f, fill = false)" in tv and "if (isLandscape) 0.32f" in tv,
               "v5_7_group_manage_check_icon": "Icons.Default.CheckCircle" in tv and "Icons.Default.AttachFile" not in tv,
               "v5_7_pause_timer_center_scale_spinner": "Modifier.align(Alignment.Center)" in tv and "scaleIn(" in tv and "scaleOut(" in tv and "CircularProgressIndicator(" in tv,
@@ -397,8 +397,8 @@ jobs:
           WEAR_BADGING=$(aapt2 dump badging Radio-TV-v5.7-Wear.apk | head -n 1)
           echo "$WEAR_BADGING"
           echo "$WEAR_BADGING" | grep -q "name='com.offex7.streamhub'"
-          echo "$WEAR_BADGING" | grep -q "versionCode='48'"
-          echo "$WEAR_BADGING" | grep -q "versionName='5.6'"
+          echo "$WEAR_BADGING" | grep -q "versionCode='49'"
+          echo "$WEAR_BADGING" | grep -q "versionName='5.7'"
 
       - name: Verify APK package, version, signature and checksum
         run: |
@@ -417,8 +417,8 @@ jobs:
           BADGING=$(aapt2 dump badging Radio-TV-v5.7.apk | head -n 1)
           echo "$BADGING"
           echo "$BADGING" | grep -q "name='com.offex7.streamhub'"
-          echo "$BADGING" | grep -q "versionCode='48'"
-          echo "$BADGING" | grep -q "versionName='5.6'"
+          echo "$BADGING" | grep -q "versionCode='49'"
+          echo "$BADGING" | grep -q "versionName='5.7'"
           sha256sum Radio-TV-v5.7.apk
           ls -lh Radio-TV-v5.7.apk
 

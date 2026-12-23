@@ -392,7 +392,8 @@ fun TvV8Screen(
         reload()
     }
 
-    LaunchedEffect(epgUrl, sourceKey) {
+    LaunchedEffect(epgUrl, sourceKey, loading, channels.isNotEmpty()) {
+        if (loading || channels.isEmpty()) return@LaunchedEffect
         epgAvailabilityKnown = false
         if (isDefaultSource) {
             epgAvailableChannelIds = epgRepository.cachedChannelIdsWithCurrentProgrammes(epgUrl)
