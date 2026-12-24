@@ -1570,7 +1570,7 @@ private fun TvProgramDialog(
         }
         epgResult = result
         if (result.programmes.isEmpty()) {
-            withContext(Dispatchers.Main) { notify("Нет данных о телепрограмме", 5000L) }
+            withContext(Dispatchers.Main) { notify("Возможно, данный IPTV канал или плейлист не поддерживает телепрограмму", 5000L) }
         }
         if (result.requiresPhoneStatePermission && !phonePermissionDenied) {
             onRequestPhoneStatePermission()
@@ -1673,7 +1673,7 @@ private fun TvProgramDialog(
                                 TvEpgUnavailableReason.MOBILE_RESTRICTED,
                                 TvEpgUnavailableReason.PHONE_STATE_PERMISSION_REQUIRED ->
                                     "Для загрузки телепрограммы подключитесь к Wi-Fi"
-                                else -> "Нет данных о телепрограмме"
+                                else -> "Возможно, данный IPTV канал или плейлист не поддерживает телепрограмму"
                             }
                             Text(
                                 message,
@@ -2537,9 +2537,11 @@ private fun TvV9Player(
     val isUserPaused by player.isUserPaused.collectAsStateWithLifecycle()
     val isCatchupPlayback by player.isCatchupPlayback.collectAsStateWithLifecycle()
     var pauseElapsedMs by remember(channel.key) { mutableLongStateOf(0L) }
+    var pauseOverlayDismissed by remember(channel.key) { mutableStateOf(false) }
     LaunchedEffect(channel.key, isUserPaused) {
         if (!isUserPaused) {
             pauseElapsedMs = 0L
+            pauseOverlayDismissed = false
             return@LaunchedEffect
         }
         val pauseStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -2548,7 +2550,7 @@ private fun TvV9Player(
             delay(1_000L)
         }
     }
-    val showPauseTimer = isUserPaused && pauseElapsedMs >= 5_000L
+    val showPauseTimer = isUserPaused && pauseElapsedMs >= 5_000L && !pauseOverlayDismissed
     var timelinePositionMs by remember(channel.key) { mutableLongStateOf(0L) }
     var timelineDurationMs by remember(channel.key) { mutableLongStateOf(0L) }
     var timelineDragging by remember(channel.key) { mutableStateOf(false) }
@@ -2870,24 +2872,44 @@ private fun TvV9Player(
             enter = fadeIn(animationSpec = tween(220)) + scaleIn(animationSpec = tween(220), initialScale = 0.88f),
             exit = fadeOut(animationSpec = tween(180)) + scaleOut(animationSpec = tween(180), targetScale = 0.92f)
         ) {
-            Column(
-                modifier = Modifier.widthIn(min = 184.dp, max = 220.dp)
-                    .background(Color.Black.copy(alpha = 0.84f), RoundedCornerShape(18.dp))
-                    .border(1.dp, TvV9Red.copy(alpha = 0.8f), RoundedCornerShape(18.dp))
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Box(
+                modifier = Modifier.widthIn(min = 156.dp, max = 184.dp)
+                    .background(Color.Black.copy(alpha = 0.88f), RoundedCornerShape(16.dp))
+                    .border(1.dp, TvV9Red.copy(alpha = 0.8f), RoundedCornerShape(16.dp))
             ) {
-                Text("НА ПАУЗЕ", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text(formatTvTimeline(pauseElapsedMs), color = TvV9Red, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-                CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    color = TvV9Red,
-                    trackColor = TvV9PanelAlt,
-                    strokeWidth = 2.dp
-                )
-                Text("Ожидание продолжения", color = TvV9Gray, fontSize = 11.sp)
-                Text("Локальный архив не записывается", color = TvV9Gray, fontSize = 9.sp, textAlign = TextAlign.Center)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Text(
+                        formatTvTimeline(pauseElapsedMs),
+                        color = TvV9Red,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp
+                    )
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = TvV9Red,
+                        trackColor = TvV9PanelAlt,
+                        strokeWidth = 2.dp
+                    )
+                }
+                IconButton(
+                    onClick = { pauseOverlayDismissed = true },
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(TvV9Red)
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Закрыть таймер паузы",
+                        tint = Color.White,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
         }
 
