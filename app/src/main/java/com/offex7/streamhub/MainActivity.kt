@@ -373,6 +373,7 @@ class MainActivity : FragmentActivity() {
     internal lateinit var remoteRuntime: RemoteControlRuntime
         private set
     private var televisionDevice = false
+    internal var safeModeStartup = false
     private var hasAutoRotateSensor = false
     internal var requestedSection by mutableStateOf<Section?>(null)
     internal var requestedRemotePad by mutableStateOf(false)
@@ -415,34 +416,83 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        hasAutoRotateSensor = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_ACCELEROMETER) ||
-            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_GYROSCOPE)
-        televisionDevice = (getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager)
-            ?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
-        companionClient = RadioTvCompanionClient(applicationContext)
-        remoteRuntime = RemoteControlRuntime(applicationContext)
-        if (televisionDevice) {
-            ContextCompat.startForegroundService(this, Intent(this, RadioTvCompanionService::class.java))
+        val forceCleanLaunch = (application as? RadioTvApplication)?.consumeSafeModeRequest() == true
+        safeModeStartup = forceCleanLaunch
+        // Do not allow Compose to restore a stale selectedGroup or screen state in Safe Mode.
+        super.onCreate(if (forceCleanLaunch) null else savedInstanceState)
+        try {
+            hasAutoRotateSensor = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_ACCELEROMETER) ||
+                packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SENSOR_GYROSCOPE)
+            televisionDevice = (getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager)
+                ?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+            companionClient = RadioTvCompanionClient(applicationContext)
+            remoteRuntime = RemoteControlRuntime(applicationContext)
+            if (televisionDevice) {
+                runCatching {
+                    ContextCompat.startForegroundService(this, Intent(this, RadioTvCompanionService::class.java))
+                }.onFailure { CrashLogger.logHandled("Companion foreground-service cold start failed", it) }
+            }
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.statusBarColor = AColor.TRANSPARENT
+            window.navigationBarColor = AColor.TRANSPARENT
+            window.setNavigationBarDividerColor(AColor.TRANSPARENT)
+            store = SettingsStore(applicationContext)
+            val widgetSection = intent.getStringExtra(EXTRA_WIDGET_SECTION)
+            requestedSection = if (forceCleanLaunch) null else when (widgetSection) {
+                Section.RADIO.name -> Section.RADIO
+                Section.TV.name -> Section.TV
+                else -> null
+            }
+            requestedRemotePad = !forceCleanLaunch && isRemoteOpenIntent(intent)
+            requestedNfcPayload = if (forceCleanLaunch) null else readNfcPayload(intent)
+            requestedHolidayDate = if (forceCleanLaunch) null else intent.getStringExtra(HolidayManager.EXTRA_HOLIDAY_DATE)
+            requestedHolidayName = if (forceCleanLaunch) null else intent.getStringExtra(HolidayManager.EXTRA_HOLIDAY_NAME)
+            tv = PlayerController(applicationContext)
+            radio = RadioMediaController(applicationContext)
+            setContent { AppTheme(store) { App(store, tv, radio, this) } }
+        } catch (error: Throwable) {
+            showStartupRecovery(error)
         }
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = AColor.TRANSPARENT
-        window.navigationBarColor = AColor.TRANSPARENT
-        window.setNavigationBarDividerColor(AColor.TRANSPARENT)
-        store = SettingsStore(applicationContext)
-        val widgetSection = intent.getStringExtra(EXTRA_WIDGET_SECTION)
-        requestedSection = when (widgetSection) {
-            Section.RADIO.name -> Section.RADIO
-            Section.TV.name -> Section.TV
-            else -> null
+    }
+
+    private fun showStartupRecovery(error: Throwable) {
+        CrashLogger.logHandled("MainActivity cold-start initialization failed", error)
+        runCatching {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                SettingsStore(applicationContext).clearColdStartRestoreState()
+            }
+        }.onFailure { CrashLogger.logHandled("Could not clear failed cold-start state", it) }
+
+        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("Radio.TV запущено в режиме восстановления", color = Color.White, fontSize = 20.sp)
+                        Text(
+                            "Не удалось восстановить предыдущий сеанс. Выберите раздел для чистого запуска.",
+                            color = Color.LightGray,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 12.dp, bottom = 20.dp)
+                        )
+                        Button(onClick = { openRecoverySection(Section.RADIO) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Радио")
+                        }
+                        Button(onClick = { openRecoverySection(Section.TV) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Телевизор")
+                        }
+                    }
+                }
+            }
         }
-        requestedRemotePad = isRemoteOpenIntent(intent)
-        requestedNfcPayload = readNfcPayload(intent)
-        requestedHolidayDate = intent.getStringExtra(HolidayManager.EXTRA_HOLIDAY_DATE)
-        requestedHolidayName = intent.getStringExtra(HolidayManager.EXTRA_HOLIDAY_NAME)
-        tv = PlayerController(applicationContext)
-        radio = RadioMediaController(applicationContext)
-        setContent { AppTheme(store) { App(store, tv, radio, this) } }
+    }
+
+    private fun openRecoverySection(section: Section) {
+        startActivity(Intent(this, MainActivity::class.java).putExtra(EXTRA_WIDGET_SECTION, section.name))
+        finish()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -639,6 +689,7 @@ private fun App(
     var remoteTab by rememberSaveable { mutableStateOf(activity.requestedRemotePad) }
     var remoteSettingsVisible by rememberSaveable { mutableStateOf(false) }
     var remoteAutoSearching by remember { mutableStateOf(false) }
+    var wifiRequiredDialog by rememberSaveable { mutableStateOf(false) }
     SideEffect {
         val activeRemoteTab = remoteTab && section == null
         activity.remotePadVisible = activeRemoteTab
@@ -949,7 +1000,19 @@ private fun App(
         }
     }
 
+    fun hasWifiOrEthernetDiscoveryTransport(): Boolean {
+        val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
     fun startRemoteAutoSearch() {
+        if (!hasWifiOrEthernetDiscoveryTransport()) {
+            wifiRequiredDialog = true
+            return
+        }
         withLocalNetworkPermission { performRemoteAutoSearch() }
     }
 
@@ -1421,11 +1484,16 @@ private fun App(
     }
 
     LaunchedEffect(Unit) {
-        if (!store.disclaimerShown()) {
-            disclaimer = true
-            store.setDisclaimerShown(true)
+        try {
+            if (!store.disclaimerShown()) {
+                disclaimer = true
+                store.setDisclaimerShown(true)
+            }
+        } catch (error: Throwable) {
+            CrashLogger.logHandled("First-run DataStore restoration failed", error)
+        } finally {
+            disclaimerCheckComplete = true
         }
-        disclaimerCheckComplete = true
     }
 
     LaunchedEffect(Unit) {
@@ -1451,21 +1519,59 @@ private fun App(
     }
 
     LaunchedEffect(Unit) {
-        pip = store.pipEnabled()
-        activity.pipEnabled = pip
-        if (launchRemoteImmediately) {
-            // OPEN_REMOTE wins over the saved TV/radio section on a cold process start.
+        try {
+            pip = runCatching { store.pipEnabled() }
+                .onFailure { CrashLogger.logHandled("PIP preference restoration failed", it) }
+                .getOrDefault(true)
+            activity.pipEnabled = pip
+
+            if (activity.safeModeStartup) {
+                section = null
+                restore = null
+                remoteTab = false
+                remoteSettingsVisible = false
+                activity.requestedSection = null
+                activity.requestedRemotePad = false
+                Toast.makeText(activity, "Приложение восстановлено в безопасном режиме", Toast.LENGTH_LONG).show()
+            } else if (launchRemoteImmediately) {
+                section = null
+                restore = null
+                remoteSettingsVisible = false
+                remoteTab = true
+            } else {
+                val last = runCatching { store.lastExitTime() }
+                    .onFailure {
+                        CrashLogger.logHandled("last_exit_time restoration failed", it)
+                        runCatching { store.clearColdStartRestoreState() }
+                    }.getOrDefault(0L)
+                val savedSection = runCatching { store.lastSection() }
+                    .onFailure {
+                        CrashLogger.logHandled("lastScreen restoration failed", it)
+                        runCatching { store.clearSection() }
+                    }.getOrNull()
+
+                if (savedSection != null && last > 0L && System.currentTimeMillis() - last < RESTORE_WINDOW) {
+                    section = savedSection
+                    restore = if (savedSection == Section.TV) {
+                        runCatching { store.lastStream(savedSection) }
+                            .onFailure {
+                                CrashLogger.logHandled("last TV channel restoration failed", it)
+                                runCatching { store.clearColdStartRestoreState() }
+                            }.getOrNull()
+                    } else null
+                }
+            }
+        } catch (error: Throwable) {
+            CrashLogger.logHandled("Cold-start screen/state restoration failed; opening the section picker", error)
+            runCatching { store.clearColdStartRestoreState() }
             section = null
             restore = null
-            remoteSettingsVisible = false
-            remoteTab = true
-        } else {
-            val last = store.lastExitTime()
-            val savedSection = store.lastSection()
-            if (savedSection != null && last > 0L && System.currentTimeMillis() - last < RESTORE_WINDOW) {
-                section = savedSection
-                restore = if (savedSection == Section.TV) store.lastStream(savedSection) else null
-            }
+            remoteTab = false
+            activity.requestedSection = null
+            activity.requestedRemotePad = false
+        } finally {
+            runCatching { store.markStartupSuccessful() }
+                .onFailure { CrashLogger.logHandled("Could not reset consecutive crash counter after startup", it) }
         }
     }
 
@@ -1589,6 +1695,31 @@ private fun App(
             section != null -> leaveSection()
             else -> exit = true
         }
+    }
+
+    if (wifiRequiredDialog) {
+        AlertDialog(
+            onDismissRequest = { wifiRequiredDialog = false },
+            title = { Text("Нет подключения к Wi-Fi") },
+            text = {
+                Text("Для поиска телевизора включите Wi-Fi. Устройства должны быть в одной локальной сети.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        wifiRequiredDialog = false
+                        runCatching {
+                            activity.startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS))
+                        }.onFailure {
+                            notify("Не удалось открыть настройки Wi-Fi", 3000L)
+                        }
+                    }
+                ) { Text("Открыть настройки Wi-Fi") }
+            },
+            dismissButton = {
+                TextButton(onClick = { wifiRequiredDialog = false }) { Text("Отмена") }
+            }
+        )
     }
 
     Scaffold(containerColor = if (energySaving) Color.Black else Bg, contentWindowInsets = WindowInsets(0, 0, 0, 0)) { padding ->
