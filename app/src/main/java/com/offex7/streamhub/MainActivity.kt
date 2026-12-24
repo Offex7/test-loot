@@ -2871,17 +2871,25 @@ private fun Radio(
     KeepSystemBarsVisible()
 
     LaunchedEffect(Unit) {
-        favorites = store.favorites(Section.RADIO)
-        favoriteTimes = store.favoriteAddedAt(Section.RADIO)
-        searchHistory = store.searchHistory(Section.RADIO)
-        val saved = store.scrollPosition(Section.RADIO)
-        list.scrollToItem(saved.first.coerceAtMost(RADIO_STATIONS.lastIndex), saved.second)
-        val savedStationId = timerStore.lastStationId()
-        if (player.currentIndex.value !in RADIO_STATIONS.indices && savedStationId != null) {
-            val savedIndex = RADIO_STATIONS.indexOfFirst {
-                it.url == savedStationId || it.key == savedStationId
+        try {
+            favorites = store.favorites(Section.RADIO)
+            favoriteTimes = store.favoriteAddedAt(Section.RADIO)
+            searchHistory = store.searchHistory(Section.RADIO)
+            val saved = store.scrollPosition(Section.RADIO)
+            list.scrollToItem(saved.first.coerceAtMost(RADIO_STATIONS.lastIndex), saved.second)
+            val savedStationId = timerStore.lastStationId()
+            if (player.currentIndex.value !in RADIO_STATIONS.indices && savedStationId != null) {
+                val savedIndex = RADIO_STATIONS.indexOfFirst {
+                    it.url == savedStationId || it.key == savedStationId
+                }
+                if (savedIndex in RADIO_STATIONS.indices) player.restoreSelectedIndex(savedIndex)
             }
-            if (savedIndex in RADIO_STATIONS.indices) player.restoreSelectedIndex(savedIndex)
+        } catch (error: Throwable) {
+            CrashLogger.logHandled("Radio last station/favorites/scroll restoration failed", error)
+            favorites = emptySet()
+            favoriteTimes = emptyMap()
+            searchHistory = emptyList()
+            runCatching { list.scrollToItem(0) }
         }
     }
 
