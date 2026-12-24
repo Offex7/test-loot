@@ -411,6 +411,7 @@ fun TvV8Screen(
             hiddenChannels = emptySet()
             favorites = emptySet()
             favoriteTimes = emptyMap()
+            selectedGroupsBySource = emptyMap()
             savedZooms = emptyMap()
             loading = false
             loadError = "Не удалось восстановить состояние ТВ. Вернитесь и откройте Телевизор заново."
