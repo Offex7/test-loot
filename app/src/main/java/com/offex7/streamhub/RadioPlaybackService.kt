@@ -413,6 +413,7 @@ class RadioPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        try {
         settingsStore = SettingsStore(applicationContext)
         radioTimerStore = RadioTimerStore(applicationContext)
         RadioPlaybackTimerState.setResetHandler {
@@ -619,6 +620,14 @@ class RadioPlaybackService : MediaSessionService() {
         }
         networkCallback = callback
         runCatching { cm.registerDefaultNetworkCallback(callback) }
+        } catch (error: Throwable) {
+            CrashLogger.logHandled("RadioPlaybackService MediaSession cold-start failed", error)
+            runCatching { session?.release() }
+            session = null
+            runCatching { radioPlayer?.release() }
+            radioPlayer = null
+            runCatching { stopSelf() }
+        }
     }
 
     private fun hasValidatedInternet(cm: ConnectivityManager): Boolean = cm.allNetworks.any { network ->
