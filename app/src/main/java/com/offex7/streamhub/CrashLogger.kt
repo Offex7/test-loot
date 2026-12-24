@@ -48,16 +48,9 @@ object CrashLogger {
     }
 
     fun logHandled(message: String, error: Throwable) {
+        // Caught errors go to logcat and the internal export, not crash_log.txt.
         Log.e(TAG, message, error)
-        LogExporter.log("$message: \${error.message ?: error.javaClass.simpleName}")
-        val context = applicationContext ?: return
-        runCatching {
-            val writer = StringWriter()
-            error.printStackTrace(PrintWriter(writer))
-            File(context.filesDir, FILE_NAME).appendText(
-                "\n[Radio.TV] handled exception\n$message\n" + writer.toString()
-            )
-        }.onFailure { Log.e(TAG, "Could not append handled exception", it) }
+        LogExporter.log(message + ": " + (error.message ?: error.javaClass.simpleName))
     }
 
     fun lastCrashText(context: Context): String? = runCatching {
@@ -74,10 +67,10 @@ object CrashLogger {
         }.toString()
         val contents = buildString {
             appendLine("[Radio.TV] crash log")
-            appendLine("versionName=\${BuildConfig.VERSION_NAME}")
-            appendLine("versionCode=\${BuildConfig.VERSION_CODE}")
+            appendLine("versionName=${BuildConfig.VERSION_NAME}")
+            appendLine("versionCode=${BuildConfig.VERSION_CODE}")
             appendLine("timestamp=$timestamp")
-            appendLine("thread=\${thread.name}")
+            appendLine("thread=${thread.name}")
             appendLine("stacktrace:")
             append(stack)
         }
