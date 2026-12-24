@@ -35,7 +35,17 @@ import java.util.zip.GZIPInputStream
 
 private const val TV_EPG_TAG = "TvEpgRepository"
 private const val EPG_DAY_MS = 24L * 60L * 60L * 1000L
-private const val FALLBACK_EPG_URL = "http://epg.one/edem.xml.gz"
+private const val FALLBACK_EPG_URL = "http://epg.one/epg2.xml.gz"
+private val ALTERNATE_EPG_URLS = listOf(
+    "https://raw.githubusercontent.com/Lorax121/epg_v2/main/data/EPG_LITE.xml.gz",
+    "https://raw.githubusercontent.com/00Desa00/iptv-epg-de-ru/main/epg_de_ru.xml.gz"
+)
+
+private fun orderedEpgUrls(playlistEpgUrl: String?): List<String> = buildList {
+    playlistEpgUrl?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
+    add(FALLBACK_EPG_URL)
+    addAll(ALTERNATE_EPG_URLS)
+}.distinct()
 private const val EPG_CACHE_MAX_AGE_MS = 6L * 60L * 60L * 1000L
 private const val EPG_MAX_UNCOMPRESSED_BYTES = 120L * 1024L * 1024L
 private const val EPG_MAX_PROGRAMMES = 250_000
@@ -112,21 +122,19 @@ class TvEpgRepository(context: Context) {
     }
 
     /**
-     * Preload the default playlist catalogue off the UI thread. If its own EPG
-     * link is absent or unusable, quietly try the established Edem fallback.
-     * Network policy and the six-hour cache are enforced by loadCatalogLocked.
+     * Loads the playlist's own XMLTV first, then the primary shared catalogue and
+     * both alternates in order. All reads, downloads and parsing are on Dispatchers.IO.
      */
     suspend fun preloadDefault(epgUrl: String?): Set<String> = withContext(Dispatchers.IO) {
-        val cachedPrimaryIds = cachedChannelIdsWithCurrentProgrammes(epgUrl)
-        val cachedFallbackIds = cachedChannelIdsWithCurrentProgrammes(FALLBACK_EPG_URL)
+        val urls = orderedEpgUrls(epgUrl)
         if (!hasWifiOrEthernetConnection()) {
-            return@withContext cachedPrimaryIds.ifEmpty { cachedFallbackIds }
+            for (url in urls) {
+                val cachedIds = cachedChannelIdsWithCurrentProgrammes(url)
+                if (cachedIds.isNotEmpty()) return@withContext cachedIds
+            }
+            return@withContext emptySet()
         }
 
-        val urls = buildList {
-            epgUrl?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
-            add(FALLBACK_EPG_URL)
-        }.distinct()
         for (url in urls) {
             try {
                 val catalog = mutex.withLock { loadCatalogLocked(url).catalog } ?: continue
@@ -135,7 +143,7 @@ class TvEpgRepository(context: Context) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.w(TV_EPG_TAG, "Default EPG preload skipped for " + url, error)
+                Log.w(TV_EPG_TAG, "EPG preload skipped for $url", error)
             }
         }
         emptySet()
@@ -149,19 +157,21 @@ class TvEpgRepository(context: Context) {
         if (tvgId.isNullOrBlank()) {
             return@withContext TvEpgResult(unavailableReason = TvEpgUnavailableReason.NO_LINK)
         }
-        val primaryUrl = epgUrl?.trim()?.takeIf { it.isNotBlank() }
-        val primary = programmesFromUrl(primaryUrl, tvgId)
-        if (primary.programmes.isNotEmpty()) return@withContext primary
-        if (primaryUrl.equals(FALLBACK_EPG_URL, ignoreCase = true)) {
-            return@withContext TvEpgResult(
-                unavailableReason = primary.unavailableReason ?: TvEpgUnavailableReason.INVALID_OR_EMPTY
-            )
+
+        var lastReason: TvEpgUnavailableReason? = null
+        var fallbackNotified = false
+        for ((index, url) in orderedEpgUrls(epgUrl).withIndex()) {
+            if (index > 0 && !fallbackNotified) {
+                withContext(Dispatchers.Main) { onFallback() }
+                fallbackNotified = true
+            }
+            val result = programmesFromUrl(url, tvgId)
+            if (result.programmes.isNotEmpty()) return@withContext result
+            lastReason = result.unavailableReason ?: TvEpgUnavailableReason.INVALID_OR_EMPTY
         }
-        withContext(Dispatchers.Main) { onFallback() }
-        val fallback = programmesFromUrl(FALLBACK_EPG_URL, tvgId)
-        if (fallback.programmes.isNotEmpty()) fallback
-        else TvEpgResult(
-            unavailableReason = fallback.unavailableReason ?: TvEpgUnavailableReason.INVALID_OR_EMPTY
+
+        TvEpgResult(
+            unavailableReason = lastReason ?: TvEpgUnavailableReason.INVALID_OR_EMPTY
         )
     }
 
@@ -317,35 +327,10 @@ class TvEpgRepository(context: Context) {
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         ) return EpgNetworkPolicy.ALLOWED
 
-        if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-            return EpgNetworkPolicy.NO_NETWORK
-        }
-
-        val permission = if (Build.VERSION.SDK_INT >= 33) {
-            Manifest.permission.READ_BASIC_PHONE_STATE
+        return if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+            EpgNetworkPolicy.MOBILE_RESTRICTED
         } else {
-            Manifest.permission.READ_PHONE_STATE
-        }
-        if (appContext.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-            return EpgNetworkPolicy.PHONE_PERMISSION_REQUIRED
-        }
-
-        val telephony = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-            ?: return EpgNetworkPolicy.MOBILE_RESTRICTED
-        val networkType = try {
-            telephony.dataNetworkType
-        } catch (error: SecurityException) {
-            Log.w(TV_EPG_TAG, "Cannot read cellular network type", error)
-            return EpgNetworkPolicy.PHONE_PERMISSION_REQUIRED
-        } catch (_: UnsupportedOperationException) {
-            return EpgNetworkPolicy.MOBILE_RESTRICTED
-        }
-
-        return when (networkType) {
-            TelephonyManager.NETWORK_TYPE_LTE,
-            19, // NETWORK_TYPE_LTE_CA (LTE Carrier Aggregation).
-            TelephonyManager.NETWORK_TYPE_NR -> EpgNetworkPolicy.ALLOWED
-            else -> EpgNetworkPolicy.MOBILE_RESTRICTED
+            EpgNetworkPolicy.NO_NETWORK
         }
     }
 
