@@ -29,6 +29,11 @@ object LogExporter {
             .toList()
             .takeLast(100)
 
+        val lastCrash = CrashLogger.lastCrashText(context)
+        val safeModeActivated = runCatching { store.safeModeActivated() }.getOrDefault(false)
+        val safeModeActivationCount = runCatching { store.safeModeActivationCount() }.getOrDefault(0)
+        val consecutiveCrashes = runCatching { store.consecutiveCrashes() }.getOrDefault(0)
+
         val settingsSnapshot = buildString {
             appendLine("energy_saving_mode=" + store.energySavingMode())
             appendLine("haptics_enabled=" + store.hapticsEnabled())
@@ -58,6 +63,12 @@ object LogExporter {
             appendLine("[app]")
             appendLine("version_name=" + BuildConfig.VERSION_NAME)
             appendLine("version_code=" + BuildConfig.VERSION_CODE)
+            appendLine("last_crash=")
+            if (lastCrash.isNullOrBlank()) appendLine("Crashes: none")
+            else appendLine(lastCrash.trimEnd())
+            appendLine("safe_mode_activated=" + safeModeActivated)
+            appendLine("safe_mode_activation_count=" + safeModeActivationCount)
+            appendLine("consecutive_crashes=" + consecutiveCrashes)
             appendLine()
             appendLine("[device]")
             appendLine("manufacturer=" + Build.MANUFACTURER)
