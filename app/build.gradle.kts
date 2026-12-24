@@ -11,8 +11,8 @@ android {
         applicationId = "com.offex7.streamhub"
         minSdk = 31
         targetSdk = 37
-        versionCode = 49
-        versionName = "5.7"
+        versionCode = 51
+        versionName = "5.8"
     }
     signingConfigs {
         create("v5Debug") {
