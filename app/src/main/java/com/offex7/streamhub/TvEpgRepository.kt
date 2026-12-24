@@ -109,14 +109,16 @@ class TvEpgRepository(context: Context) {
     val downloadProgressPercent = _downloadProgressPercent.asStateFlow()
 
     suspend fun preload(epgUrl: String?) {
-        if (epgUrl.isNullOrBlank()) return
         withContext(Dispatchers.IO) {
-            try {
-                mutex.withLock { loadCatalogLocked(epgUrl.trim()) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.w(TV_EPG_TAG, "EPG preload failed", error)
+            for (url in orderedEpgUrls(epgUrl)) {
+                try {
+                    val loaded = mutex.withLock { loadCatalogLocked(url) }
+                    if (loaded.catalog != null && loaded.catalog.channelIds.isNotEmpty()) return@withContext
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w(TV_EPG_TAG, "EPG preload failed for $url", error)
+                }
             }
         }
     }
@@ -204,39 +206,42 @@ class TvEpgRepository(context: Context) {
         }
     }
 
-    /** Read the existing XMLTV cache without starting a network refresh. */
+    /** Read the existing XMLTV caches in the same playlist-first fallback order. */
     suspend fun cachedChannelIdsWithCurrentProgrammes(epgUrl: String?): Set<String> =
         withContext(Dispatchers.IO) {
-            if (epgUrl.isNullOrBlank()) return@withContext emptySet()
-            try {
-                val url = epgUrl.trim()
-                val catalog = mutex.withLock {
-                    catalogs[url] ?: cacheFile(url).takeIf { it.isFile && it.length() > 0L }
-                        ?.let { parseXmlTv(it).also { parsed -> catalogs[url] = parsed } }
-                } ?: return@withContext emptySet()
-                currentProgrammeChannelIds(catalog)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.w(TV_EPG_TAG, "Cannot read cached XMLTV channel availability", error)
-                emptySet()
+            val available = linkedSetOf<String>()
+            for (url in orderedEpgUrls(epgUrl)) {
+                try {
+                    val catalog = mutex.withLock {
+                        catalogs[url] ?: cacheFile(url).takeIf { it.isFile && it.length() > 0L }
+                            ?.let { parseXmlTv(it).also { parsed -> catalogs[url] = parsed } }
+                    } ?: continue
+                    available += currentProgrammeChannelIds(catalog)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w(TV_EPG_TAG, "Cannot read cached XMLTV availability for $url", error)
+                }
             }
+            available
         }
 
-    /** Read channel IDs after the current catalogue has been loaded or refreshed. */
+    /** Load XMLTV sources in the same order; a channel may be present only in an alternate. */
     suspend fun channelIdsWithCurrentProgrammes(epgUrl: String?): Set<String> =
         withContext(Dispatchers.IO) {
-            if (epgUrl.isNullOrBlank()) return@withContext emptySet()
-            try {
-                val loaded = mutex.withLock { loadCatalogLocked(epgUrl.trim()) }
-                val catalog = loaded.catalog ?: return@withContext emptySet()
-                currentProgrammeChannelIds(catalog)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.w(TV_EPG_TAG, "Cannot read XMLTV channel availability", error)
-                emptySet()
+            val available = linkedSetOf<String>()
+            for (url in orderedEpgUrls(epgUrl)) {
+                try {
+                    val loaded = mutex.withLock { loadCatalogLocked(url) }
+                    val catalog = loaded.catalog ?: continue
+                    available += currentProgrammeChannelIds(catalog)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Log.w(TV_EPG_TAG, "Cannot load XMLTV channel availability for $url", error)
+                }
             }
+            available
         }
 
     private fun currentProgrammeChannelIds(catalog: TvEpgCatalog): Set<String> {
