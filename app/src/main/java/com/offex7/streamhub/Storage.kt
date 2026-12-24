@@ -87,6 +87,9 @@ class SettingsStore(private val context: Context) {
     private val normalizeKey = booleanPreferencesKey("radio_normalize_v1")
     private val updateDismissUntilKey = longPreferencesKey("update_dismiss_until_v1")
     private val updateDismissVersionKey = stringPreferencesKey("update_dismiss_version_v1")
+    private val consecutiveCrashesKey = intPreferencesKey("consecutive_crashes")
+    private val safeModeActivatedKey = booleanPreferencesKey("safe_mode_activated")
+    private val safeModeActivationCountKey = intPreferencesKey("safe_mode_activation_count")
 
     suspend fun disclaimerShown(): Boolean = context.dataStore.data.first()[firstLaunchKey] ?: false
     suspend fun setDisclaimerShown(shown: Boolean) { context.dataStore.edit { it[firstLaunchKey] = shown } }
@@ -290,6 +293,69 @@ class SettingsStore(private val context: Context) {
     suspend fun lastSection(): Section? = context.dataStore.data.first()[sectionKey]?.let { runCatching { Section.valueOf(it) }.getOrNull() }
     suspend fun setSection(section: Section) { context.dataStore.edit { it[sectionKey] = section.name } }
     suspend fun clearSection() { context.dataStore.edit { it.remove(sectionKey) } }
+
+    suspend fun consecutiveCrashes(): Int =
+        context.dataStore.data.first()[consecutiveCrashesKey] ?: 0
+
+    suspend fun safeModeActivated(): Boolean =
+        context.dataStore.data.first()[safeModeActivatedKey] ?: false
+
+    suspend fun safeModeActivationCount(): Int =
+        context.dataStore.data.first()[safeModeActivationCountKey] ?: 0
+
+    /** Called synchronously by CrashLogger's uncaught-exception handler. */
+    suspend fun recordUncaughtCrash(): Int {
+        var updatedCount = 0
+        context.dataStore.edit { preferences ->
+            updatedCount = ((preferences[consecutiveCrashesKey] ?: 0) + 1).coerceAtMost(10_000)
+            preferences[consecutiveCrashesKey] = updatedCount
+        }
+        return updatedCount
+    }
+
+    /** Clear the counter only after the first screen and its restoration path complete. */
+    suspend fun markStartupSuccessful() {
+        context.dataStore.edit { it[consecutiveCrashesKey] = 0 }
+    }
+
+    /**
+     * Two uncaught failures in a row force a clean launch. Saved UI state is
+     * also discarded by MainActivity by passing null to super.onCreate().
+     */
+    suspend fun activateSafeModeIfNeeded(): Boolean {
+        var activated = false
+        context.dataStore.edit { preferences ->
+            if ((preferences[consecutiveCrashesKey] ?: 0) >= 2) {
+                preferences.remove(sectionKey)
+                preferences.remove(exitKey)
+                preferences.remove(tvNameKey)
+                preferences.remove(tvUrlKey)
+                preferences.remove(tvLogoKey)
+                preferences.remove(hiddenTvGroupsByPlaylistKey)
+                preferences.remove(tvScrollIndexKey)
+                preferences.remove(tvScrollOffsetKey)
+                preferences[safeModeActivatedKey] = true
+                preferences[safeModeActivationCountKey] =
+                    ((preferences[safeModeActivationCountKey] ?: 0) + 1).coerceAtMost(10_000)
+                activated = true
+            }
+        }
+        return activated
+    }
+
+    /** Discard only cold-start restoration state; favorites and user settings remain intact. */
+    suspend fun clearColdStartRestoreState() {
+        context.dataStore.edit { preferences ->
+            preferences.remove(sectionKey)
+            preferences.remove(exitKey)
+            preferences.remove(tvNameKey)
+            preferences.remove(tvUrlKey)
+            preferences.remove(tvLogoKey)
+            preferences.remove(hiddenTvGroupsByPlaylistKey)
+            preferences.remove(tvScrollIndexKey)
+            preferences.remove(tvScrollOffsetKey)
+        }
+    }
 
     suspend fun sourceIndex(): Int = context.dataStore.data.first()[sourceKey] ?: 0
     suspend fun ensureInitialTvSource(): Boolean {
