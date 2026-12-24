@@ -338,6 +338,10 @@ fun TvV8Screen(
         pingInFlight[channel.key] = true
         try {
             pingResults[channel.key] = pingRepository.ping(channel.url)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            CrashLogger.logHandled("TV channel ping failed for " + channel.name, error)
         } finally {
             pingInFlight.remove(channel.key)
         }
@@ -376,20 +380,42 @@ fun TvV8Screen(
     }
 
     LaunchedEffect(Unit) {
-        store.ensureInitialTvSource()
-        userSources = store.userPlaylists()
-        sourceReady = true
+        try {
+            store.ensureInitialTvSource()
+            userSources = store.userPlaylists()
+            sourceReady = true
+        } catch (error: Throwable) {
+            CrashLogger.logHandled("TV source/playlist state restoration failed", error)
+            userSources = emptyList()
+            sourceReady = true
+            loading = false
+            loadError = "Не удалось восстановить список источников. Выберите источник заново."
+            sourcePickerVisible = true
+        }
     }
 
     LaunchedEffect(sourceKey, sourceReady) {
         if (!sourceReady) return@LaunchedEffect
-        hiddenGroups = emptySet()
-        favorites = store.favorites(Section.TV, sourceKey)
-        favoriteTimes = store.favoriteAddedAt(Section.TV, sourceKey)
-        hiddenChannels = store.hiddenChannels(sourceKey)
-        hiddenGroups = store.hiddenTvGroups(sourceKey)
-        savedZooms = store.channelZooms()
-        reload()
+        try {
+            hiddenGroups = emptySet()
+            favorites = store.favorites(Section.TV, sourceKey)
+            favoriteTimes = store.favoriteAddedAt(Section.TV, sourceKey)
+            hiddenChannels = store.hiddenChannels(sourceKey)
+            hiddenGroups = store.hiddenTvGroups(sourceKey)
+            savedZooms = store.channelZooms()
+            reload()
+        } catch (error: Throwable) {
+            CrashLogger.logHandled("TV selectedGroup/hiddenGroups/favorites restoration failed", error)
+            runCatching { store.clearColdStartRestoreState() }
+            hiddenGroups = emptySet()
+            hiddenChannels = emptySet()
+            favorites = emptySet()
+            favoriteTimes = emptyMap()
+            savedZooms = emptyMap()
+            loading = false
+            loadError = "Не удалось восстановить состояние ТВ. Вернитесь и откройте Телевизор заново."
+            notify(loadError ?: "Не удалось восстановить состояние ТВ", 5000L)
+        }
     }
 
     LaunchedEffect(epgUrl, sourceKey, loading, channels.isNotEmpty()) {
@@ -485,12 +511,15 @@ fun TvV8Screen(
     }
 
     LaunchedEffect(Unit) {
-        val saved = store.scrollPosition(Section.TV)
+        val saved = runCatching { store.scrollPosition(Section.TV) }
+            .onFailure { CrashLogger.logHandled("TV scroll position restoration failed", it) }
+            .getOrDefault(0 to 0)
         runCatching { list.scrollToItem(saved.first.coerceAtLeast(0), saved.second) }
         androidx.compose.runtime.snapshotFlow {
             list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
         }.collect { current ->
-            store.saveScrollPosition(Section.TV, current.first, current.second)
+            runCatching { store.saveScrollPosition(Section.TV, current.first, current.second) }
+                .onFailure { CrashLogger.logHandled("TV scroll position persistence failed", it) }
         }
     }
 
