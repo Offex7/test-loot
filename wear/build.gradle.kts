@@ -11,10 +11,10 @@ android {
     defaultConfig {
         // Same package and signing certificate as the phone app are required by Wearable Data Layer.
         applicationId = "com.offex7.streamhub"
-        minSdk = 30
+        minSdk = 31
         targetSdk = 37
-        versionCode = 49
-        versionName = "5.7"
+        versionCode = 51
+        versionName = "5.8"
     }
 
     signingConfigs {
